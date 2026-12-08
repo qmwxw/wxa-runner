@@ -7,7 +7,8 @@ const KEY = '__wxa_file_session__';
 export function fileSession(): string {
   let session = localStorage.getItem(KEY);
   if (!session) {
-    session = crypto.randomUUID();
+    // 局域网 IP 访问（http 的非 localhost 地址）不是安全上下文，没有 crypto.randomUUID
+    session = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     localStorage.setItem(KEY, session);
   }
   return session;
