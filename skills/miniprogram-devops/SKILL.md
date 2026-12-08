@@ -1,0 +1,123 @@
+---
+name: miniprogram-devops
+description: 通过 miniprogram-preview 管理后台的多项目 REST API，发现/启动/停止微信小程序项目，读取编译错误和日志，打开预览，操作手机模拟器，执行截图、点击、填写、断言和自动化测试。需要调试真实微信小程序或给智能体提供统一调试入口时使用。
+---
+
+# miniprogram-devops（微信小程序预览与调试）
+
+本技能调用 `miniprogram-preview` 管理后台。后台运行在独立容器（默认 3300），复用 `browser-hub` 的公共 Chromium；每个项目是独立的开发服务器进程。后台不会启动或关闭公共浏览器，只创建/关闭当前任务的 browser context。
+
+## 何时使用
+
+- 需要列出共享工作区里的小程序，启动/停止/重启某个项目。
+- 需要拿到预览地址，打开手机模拟器或指定页面路由。
+- 需要读编译错误、项目日志、浏览器 console 和网络请求。
+- 需要截图、点击元素、填写输入框、执行页面脚本或做断言。
+- 需要给真实项目配置 CloudBase 本地 mock，避免自动化测试误连生产云。
+
+## 连接
+
+默认地址：`http://<miniprogram-preview 所在主机>:3300`。如果设置了 `WXA_CONSOLE_TOKEN`，请求要带：
+
+```bash
+curl -H "Authorization: Bearer $WXA_CONSOLE_TOKEN" ...
+```
+
+先检查健康状态：
+
+```bash
+curl -s http://NAS:3300/api/health
+```
+
+返回里的 `baseLib.available` 必须是 `true`，`browser.ok` 表示公共浏览器可用。基础库不可用时先让用户通过 `BASELIB_DIR` 挂载合法来源的 `*.wxvpkg`，不要自行下载或分发微信基础库。
+
+## 常用流程
+
+### 1. 发现并启动项目
+
+```bash
+# 扫描工作区
+curl -s -X POST http://NAS:3300/api/projects/discover
+
+# 添加（path 是 project.config.json 所在目录）
+curl -s -X POST http://NAS:3300/api/projects \
+  -H 'content-type: application/json' \
+  -d '{"path":"/workspace/miniprograms/paidadada-jifen"}'
+
+# 启动并拿到 previewUrl/port
+curl -s -X POST http://NAS:3300/api/projects/<id>/start
+```
+
+预览地址形如 `http://NAS:<port>/`；指定页面：`http://NAS:<port>/?path=pages/index/index&id=1`。
+
+### 2. 看编译状态和日志
+
+```bash
+curl -s http://NAS:3300/api/projects/<id>          # state/lastBuild/lastError/port
+curl -s http://NAS:3300/api/projects/<id>/pages    # pages + buildError
+curl -s http://NAS:3300/api/projects/<id>/logs     # 最近 500 条
+```
+
+编译失败时把 `lastBuild.error` / `buildError` 原文反馈给用户，不要猜。
+
+### 3. 调试 browser context
+
+```bash
+# 创建/复用本项目独立的 context
+curl -s -X POST http://NAS:3300/api/projects/<id>/debug/start \
+  -H 'content-type: application/json' -d '{"path":"pages/index/index"}'
+
+# console + network + 当前 URL
+curl -s http://NAS:3300/api/projects/<id>/debug/state
+
+# 截图（也可用 GET /screenshot）
+curl -s -o /tmp/preview.png http://NAS:3300/api/projects/<id>/screenshot
+```
+
+动作接口：
+
+```bash
+curl -s -X POST http://NAS:3300/api/projects/<id>/debug/actions \
+  -H 'content-type: application/json' \
+  -d '{"action":"click","selector":".btn-primary"}'
+
+curl -s -X POST http://NAS:3300/api/projects/<id>/debug/actions \
+  -H 'content-type: application/json' \
+  -d '{"action":"fill","selector":"input","value":"测试用户"}'
+
+curl -s -X POST http://NAS:3300/api/projects/<id>/debug/actions \
+  -H 'content-type: application/json' \
+  -d '{"action":"evaluate","script":"document.title"}'
+```
+
+支持 `navigate`、`click`、`fill`、`press`、`evaluate`、`waitFor`、`assert`（`expression` 或 `selector` + `text`）。操作完成后调用 `DELETE /api/projects/<id>/debug` 只关闭本任务的 context；**不要关闭 browser-hub 或其他人的标签页**。
+
+### 4. 路由、设备、截图
+
+- 路由：直接 `?path=pages/xxx/xxx`，或在调试动作里用 `navigate`。
+- 设备：`PATCH /api/projects/<id>` 传 `{"device":"iphone-se"}`，后台会重启项目；可选 `iphone-x`、`iphone-se`、`iphone-14-pro-max`、`android-360`、`android-412`、`ipad`。
+- 截图：`/api/projects/<id>/screenshot?path=...&fullPage=1`。
+
+### 5. Mock / CloudBase
+
+`GET /api/projects/<id>/setup` 读取当前 setup；`PUT` 保存后台生成的 setup（保存在 `/data`，不写只读工作区），保存后自动重启：
+
+```bash
+curl -s -X PUT http://NAS:3300/api/projects/<id>/setup \
+  -H 'content-type: application/json' \
+  --data-binary '{"source":"export default { cloud: { env: \"local-test\", functions: { scoreRoom: () => ({ ok: true, data: {} }) } } }"}'
+```
+
+CloudBase 默认完全本地 mock，不连接真实云；未配置的云函数会明确失败。不要把小程序的真实云环境密钥写进 setup。
+
+## 安全与边界
+
+- 工作区是**只读**的：不要要求后台修改项目源码；setup 覆盖写在数据目录。
+- 不启动、不关闭、不重启公共浏览器；只操作自己创建的 context 和页面。
+- 不连接生产 CloudBase；gateway 模式只允许显式配置的本地地址。
+- 不删除测试或改断言来掩盖失败；浏览器能力限制（下载、摄像头、专有编解码、HTTP 局域网下的 Service Worker）要如实报告。
+- 微信官方基础库是腾讯版权代码，不作为技能/镜像的一部分分发。
+
+## 自动化测试
+
+发布前建议用后台 API 驱动关键路径：启动 → 首页渲染 → 路由切换 → 表单交互 → 截图 → 日志/console 无错误。真实项目验收记录见 `docs/console.md`。
