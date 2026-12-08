@@ -39,7 +39,7 @@ docker logs -f miniprogram-preview
 ## 访问
 
 - 管理后台：`http://<NAS IP>:3300/`
-- 每个项目启动后由后台分配端口（默认 3400-3999），预览地址形如 `http://<NAS IP>:3400/`。
+- 每个项目启动后由后台分配端口（默认 3400-3419，可用 `WXA_CONSOLE_PORT_RANGE` 覆盖），预览地址形如 `http://<NAS IP>:3400/`。
 - 如果启用了 `WXA_CONSOLE_TOKEN`，首次打开可以带 `?token=...`，前端会保存到 localStorage；API 调用带 `Authorization: Bearer ...`。
 
 ## browser-hub 网络
@@ -74,14 +74,14 @@ docker compose -f docker/docker-compose.yml up -d
 # 回滚：重新用上一个 tag 构建/启动，/data 卷保留项目配置
 ```
 
-`deploy-nas.sh` 会等待 `/api/health` 并做启动验收：后台 ok、基础库可用为硬性条件，公共浏览器不可达仅告警。若要让后台返回的预览地址可在局域网直接打开，设置 `WXA_CONSOLE_PUBLIC_HOST=<NAS-IP>`（留空则按访问 Host 推断）。
+`deploy-nas.sh` 会等待 `/api/health` 并做启动验收：后台 ok、基础库可用为硬性条件，公共浏览器不可达仅告警。脚本保留现有 `docker/.env` 的自定义路径，并自动叠加 `docker/docker-compose.override.yml` / `docker/compose.override.yml`。`WXA_CONSOLE_PUBLIC_HOST` 默认 `10.0.0.248`（NAS 对外地址），后台返回的预览链接使用它，而不是容器内网 IP 或服务名。
 
 项目配置在 `/data/projects.json`，后台 setup 在 `/data/setups/`。删除容器不会删除命名卷 `miniprogram-preview-data`。
 
 ## 测试与 MCP
 
 - 固定回归场景在镜像内 `/app/tests/regression`，通过后台的「交付」页或 `/api/projects/:id/tests/run` 运行。
-- MCP 不部署在容器里；它在 Codeg 宿主机上运行 `packages/mcp/dist/index.js`，通过 `WXA_CONSOLE_URL=http://<NAS-IP>:3300` 调用本容器。注册见 `docs/mcp.md`。
+- MCP 不部署在容器里；它在 Codeg 宿主机上运行 `packages/mcp/dist/index.js`。与容器同在 `browser-hub-net` 的智能体使用内部地址 `WXA_CONSOLE_URL=http://miniprogram-preview:3300`，从宿主机/局域网调用时用 `http://<NAS-IP>:3300`。注册见 `docs/mcp.md`。
 - 微信真实上传需要设置 `WXA_WECHAT_CI_ENABLE=1`，并且每次请求带 `confirm:true`；默认所有操作都是 dry-run。
 
 ## 可选 HTTPS（Service Worker）

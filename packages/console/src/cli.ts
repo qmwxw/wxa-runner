@@ -14,6 +14,18 @@ function arg(name: string): string | undefined {
   return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
+/** 项目端口范围；与 Docker 发布的预览端口段保持一致，可用环境变量覆盖 */
+function portRange(): { start: number; end: number } {
+  const raw = process.env.WXA_CONSOLE_PORT_RANGE || process.env.WXA_CONSOLE_PREVIEW_PORTS || '';
+  const match = raw.match(/^(\d+)\s*[-:]\s*(\d+)$/);
+  if (match) {
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    if (start > 0 && end >= start) return { start, end };
+  }
+  return { start: 3400, end: 3419 };
+}
+
 function defaults(): { host: string; port: number; dataDir: string; workspace: string[]; token?: string } {
   const host = arg('host') || process.env.WXA_CONSOLE_HOST || '0.0.0.0';
   const port = Number(arg('port') || process.env.WXA_CONSOLE_PORT || 3300);
@@ -34,6 +46,7 @@ async function main(): Promise<void> {
   fs.mkdirSync(baseLibCacheDir, { recursive: true });
 
   const browser = new BrowserHub();
+  const projectPorts = portRange();
   const manager = new ProjectManager({
     workspaceRoots: options.workspace,
     dataDir: options.dataDir,
@@ -41,6 +54,7 @@ async function main(): Promise<void> {
     workerPath: path.join(__dirname, 'project-worker.js'),
     browser,
     adminPort: options.port,
+    portRange: projectPorts,
     env: Object.fromEntries(Object.entries(process.env).filter(([key, value]) => key.startsWith('WXA_') && value !== undefined)) as Record<string, string>
   });
   const scenarioDir = path.resolve(process.env.WXA_CONSOLE_SCENARIO_DIR || path.join(__dirname, '../../..', 'tests/regression'));
@@ -65,6 +79,7 @@ async function main(): Promise<void> {
   console.log(`  工作区    ${manager.guard.allowedRoots.join(', ')}`);
   console.log(`  数据目录  ${options.dataDir}`);
   console.log(`  基础库    ${baseLibCacheDir}`);
+  console.log(`  端口范围  ${projectPorts.start}-${projectPorts.end}`);
   console.log(`  浏览器    ${(await browser.health()).endpoint || '未连接'}（按需连接，不会关闭公共浏览器）`);
   if (options.token) console.log('  API 认证  已启用 WXA_CONSOLE_TOKEN');
   console.log('');

@@ -11,6 +11,8 @@ services:
     stop_grace_period: 30s
     ports:
       - "${WXA_CONSOLE_BIND:-0.0.0.0}:3300:3300"
+      # 项目预览端口段，与后台分配范围一致，供局域网直接访问
+      - "${WXA_PREVIEW_BIND:-0.0.0.0}:${WXA_CONSOLE_PORT_RANGE:-3400-3419}:${WXA_CONSOLE_PORT_RANGE:-3400-3419}"
     environment:
       NODE_ENV: production
       WXA_CONSOLE_HOST: 0.0.0.0
@@ -28,9 +30,11 @@ services:
       WXA_CDP_HOST: ${WXA_CDP_HOST:-miniprogram-preview}
       WXA_CDP_URL: ${WXA_CDP_URL:-}
       WXA_CONSOLE_TOKEN: ${WXA_CONSOLE_TOKEN:-}
-      # 生成预览地址用的主机名/IP。留空则按访问请求的 Host 推断；设为 NAS 局域网 IP 时，
-      # 无论从服务名还是 IP 访问后台，返回给用户的预览地址都可在局域网直接打开。
-      WXA_CONSOLE_PUBLIC_HOST: ${WXA_CONSOLE_PUBLIC_HOST:-}
+      # 项目端口分配范围，需与上面的预览端口映射一致
+      WXA_CONSOLE_PORT_RANGE: ${WXA_CONSOLE_PORT_RANGE:-3400-3419}
+      # 生成预览地址用的主机名/IP。默认 NAS 对外地址，确保返回给用户的预览链接是 NAS 地址，
+      # 而不是 Docker 内网 IP 或服务名。
+      WXA_CONSOLE_PUBLIC_HOST: ${WXA_CONSOLE_PUBLIC_HOST:-10.0.0.248}
     volumes:
       # 工作区只读：项目源码和 project.config.json 由宿主机挂载，后台不会写入
       - ${WORKSPACE_DIR:-/vol1/1000/miniprograms}:/workspace:ro

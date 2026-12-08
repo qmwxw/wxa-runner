@@ -9,8 +9,8 @@ import conventional from '@commitlint/config-conventional';
 
 const TYPES = conventional.rules['type-enum'][2];
 const PATTERN = new RegExp(`^(${TYPES.join('|')})/[a-z0-9][a-z0-9._-]*$`);
-// main，以及 release-please 在 GitHub 上开的发布分支
-const isExempt = name => name === 'main' || name.startsWith('release-please--');
+// main、develop，以及 release-please 在 GitHub 上开的发布分支
+const isExempt = name => name === 'main' || name === 'develop' || name.startsWith('release-please--');
 
 const names = process.argv.length > 2 ? process.argv.slice(2) : pushedBranches(fs.readFileSync(0, 'utf8'));
 const invalid = names.filter(name => !isExempt(name) && !PATTERN.test(name));

@@ -32,6 +32,8 @@ MCP 通过环境变量连接后台：
 | `WXA_CONSOLE_TOKEN` | 空 | 后台设置了 token 时使用 |
 | `WXA_MCP_SCREENSHOT_DIR` | 系统临时目录 | MCP 截图/二维码保存目录 |
 
+> 本机开发用 `http://127.0.0.1:3300`；与正式容器同在 `browser-hub-net` 的智能体（Codeg 等）用内部地址 `http://miniprogram-preview:3300`；从宿主机/局域网其他机器调用时用 `http://<NAS-IP>:3300`。返回的预览链接使用 `WXA_CONSOLE_PUBLIC_HOST`，即 NAS 对外地址。
+
 > 注册完成后需要重新打开对应智能体会话（或让 Codeg 重新加载 MCP），工具才会出现在会话里。
 
 ## 工具

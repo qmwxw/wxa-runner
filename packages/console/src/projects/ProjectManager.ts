@@ -40,7 +40,7 @@ export class ProjectManager {
     this.store = new ConfigStore(options.dataDir);
     this.guard = new PathGuard(options.workspaceRoots);
     this.scanner = new WorkspaceScanner(this.guard);
-    this.ports = new PortAllocator(options.portRange || { start: 3400, end: 3999 }, [options.adminPort || 3300]);
+    this.ports = new PortAllocator(options.portRange || { start: 3400, end: 3419 }, [options.adminPort || 3300]);
     this.setupDir = path.join(options.dataDir, 'setups');
     fs.mkdirSync(this.setupDir, { recursive: true });
   }

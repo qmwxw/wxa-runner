@@ -58,7 +58,8 @@ docker compose -f docker/docker-compose.yml up -d --build
 | `WXA_CONSOLE_BASELIB_CACHE` | `<data>/cache/baselib` | 基础库解包缓存 |
 | `WXA_CONSOLE_PROJECT_HOST` | `0.0.0.0` | 各项目开发服务器的监听地址 |
 | `WXA_CONSOLE_TOKEN` | 空 | 设置后 `/api/*` 需要 `Authorization: Bearer <token>` |
-| `WXA_CONSOLE_PUBLIC_HOST` | 请求 Host | 生成预览地址时使用的主机名 |
+| `WXA_CONSOLE_PUBLIC_HOST` | 请求 Host（compose 默认 `10.0.0.248`） | 生成预览地址时使用的主机名/IP；用于让返回的预览链接是 NAS 地址而非 Docker 内网地址 |
+| `WXA_CONSOLE_PORT_RANGE` | `3400-3419` | 项目端口分配范围，需与 Docker 发布的预览端口段一致 |
 | `WXA_CONSOLE_SCENARIO_DIR` | `tests/regression` | 固定回归测试场景目录 |
 | `WXA_TLS_CERT_FILE` | 空 | 可选：后台和项目使用 HTTPS 的证书；受信任证书才能启用 Service Worker |
 | `WXA_TLS_KEY_FILE` | 空 | 可选：HTTPS 私钥 |

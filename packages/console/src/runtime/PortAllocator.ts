@@ -6,7 +6,7 @@ export class PortAllocator {
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
-    private readonly range: { start: number; end: number } = { start: 3400, end: 3999 },
+    private readonly range: { start: number; end: number } = { start: 3400, end: 3419 },
     private readonly reserved: number[] = [3300]
   ) {}
 
