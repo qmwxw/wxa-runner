@@ -7,12 +7,12 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
-import { Browser, chromium, Frame, Page } from 'playwright';
+import { Browser, Frame, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPack } from '../../packages/viewer/src/pack/createPack';
 import { ViewerServer } from '../../packages/viewer/src/server/ViewerServer';
 import { createProject, REPO_ROOT } from '../helpers';
-import { chromeLaunchOptions, e2eReady, expectText } from './runner';
+import { browserBase, browserServerOptions, e2eReady, expectText, launchBrowser, newBrowserContext } from './runner';
 
 const RUNTIME_DIR = path.join(REPO_ROOT, 'packages/core/dist/runtime');
 const viewerBuilt = fs.existsSync(path.join(REPO_ROOT, 'packages/viewer/dist/runtime/viewer.js'));
@@ -20,6 +20,7 @@ const viewerBuilt = fs.existsSync(path.join(REPO_ROOT, 'packages/viewer/dist/run
 describe.skipIf(!e2eReady || !viewerBuilt)('查看器', () => {
   let api: http.Server;
   let viewer: ViewerServer;
+  let viewerUrl = '';
   let browser: Browser;
   let page: Page;
 
@@ -53,10 +54,11 @@ export default defineSetup(({ env }) => ({ storage: { token: env.WXA_TOKEN || 'p
     const packFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wxa-viewer-test-')), 'demo.wxapack');
     fs.writeFileSync(packFile, bytes);
 
-    viewer = new ViewerServer({ port: 0, packs: [packFile], coreRuntimeDir: RUNTIME_DIR, logger: { warn: () => undefined } });
+    viewer = new ViewerServer({ port: 0, ...browserServerOptions(), packs: [packFile], coreRuntimeDir: RUNTIME_DIR, logger: { warn: () => undefined } });
     await viewer.start();
-    browser = await chromium.launch(chromeLaunchOptions);
-    page = await (await browser.newContext()).newPage();
+    viewerUrl = browserBase(viewer.url);
+    browser = await launchBrowser();
+    page = await (await newBrowserContext(browser)).newPage();
   });
 
   afterAll(async () => {
@@ -94,7 +96,7 @@ export default defineSetup(({ env }) => ({ storage: { token: env.WXA_TOKEN || 'p
   }
 
   it('打开 preview 给出的地址时导入包并渲染页面，setup、静态资源和请求转发都生效', async () => {
-    await page.goto(viewer.url);
+    await page.goto(viewerUrl);
     const frame = await currentPage();
     await expectText(frame, '#token', 'pack-default');
     await expectText(frame, '#remote', '来自接口：pack-default');

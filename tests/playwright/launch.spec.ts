@@ -5,6 +5,7 @@
 import { expect, test } from '@open-wxa/wxa-runner-playwright';
 
 test('开发者用 fixture 跑用例时，Chrome 启动时就让 V8 编译时记下源码位置，打开页面不用等基础库重新解析', async ({ page }) => {
+  test.skip(!!process.env.WXA_CDP_URL, '连已有的远程浏览器时启动参数由它决定');
   await page.goto('chrome://version');
 
   await expect(page.locator('#command_line')).toContainText('--no-enable-lazy-source-positions');

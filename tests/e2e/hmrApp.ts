@@ -7,11 +7,11 @@
 
 import fs from 'fs';
 import path from 'path';
-import { Browser, chromium, Frame, Page } from 'playwright';
+import { Browser, Frame, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
 import { DevServer } from '../../packages/core/src/server/DevServer';
 import { createProject, REPO_ROOT } from '../helpers';
-import { chromeLaunchOptions } from './runner';
+import { browserBase, browserServerOptions, launchBrowser, newBrowserPage } from './runner';
 
 export const RUNTIME_DIR = path.join(REPO_ROOT, 'packages/core/dist/runtime');
 
@@ -145,7 +145,7 @@ export function useHmrApp() {
   const hotUpdated = () => page.waitForEvent('console', { predicate: msg => msg.text().includes('[wxa-runner] 热更新完成'), timeout: 10000 });
 
   beforeAll(async () => {
-    browser = await chromium.launch(chromeLaunchOptions);
+    browser = await launchBrowser();
   });
 
   beforeEach(async () => {
@@ -153,12 +153,13 @@ export function useHmrApp() {
     server = new DevServer({
       projectPath,
       port: 0,
+      ...browserServerOptions(),
       runtimeDir: RUNTIME_DIR,
       logger: { log: message => serverLogs.push(String(message)), warn: () => undefined, error: () => undefined }
     });
     serverLogs = [];
-    page = await browser.newPage();
-    await page.goto(await server.start());
+    page = await newBrowserPage(browser);
+    await page.goto(browserBase(await server.start()));
     await page.waitForFunction(() => window.__wxa_test_api__);
     await page.evaluate(() => window.__wxa_test_api__.ready);
     await markHost();

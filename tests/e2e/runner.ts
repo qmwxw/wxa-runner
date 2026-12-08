@@ -2,11 +2,14 @@
  * e2e 公共部分：用临时小程序或 examples 下的示例启动 DevServer，在 Chrome 里打开
  *
  * 需要本机安装微信开发者工具，以及 Chrome（或通过 WXA_CHROME 指定浏览器路径）。
+ * 容器里不装浏览器时，用 WXA_CDP_URL 连接已有的 Chrome。地址要写 IP：Chromium 不接受域名 Host，
+ * 如 WXA_CDP_URL=http://192.168.48.2:9222。
  */
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import { chromium, Frame, LaunchOptions, Page } from 'playwright';
+import { Browser, BrowserContext, BrowserContextOptions, chromium, Frame, LaunchOptions, Page } from 'playwright';
 import { expect } from 'vitest';
 import { listBaseLibs } from '../../packages/extractor/src/baselib';
 import { withEagerSourcePositions } from '../../packages/playwright/src/launchOptions';
@@ -23,7 +26,12 @@ const DEFAULT_CHROMES = [
 ];
 export const CHROME = process.env.WXA_CHROME || DEFAULT_CHROMES.find(file => fs.existsSync(file)) || DEFAULT_CHROMES[0];
 
-export const e2eReady = hasToolchain() && fs.existsSync(path.join(RUNTIME_DIR, 'host.js')) && fs.existsSync(CHROME);
+/** 已有的远程 Chrome（CDP），设置后不启动本机 Chrome；容器里不装浏览器时用 */
+export const CDP_URL = process.env.WXA_CDP_URL || '';
+/** 远程 Chrome 访问开发服务器用的本机地址。默认从网卡里取，容器里网络多时用 WXA_CDP_HOST 指定 */
+const CDP_HOST = process.env.WXA_CDP_HOST || '';
+
+export const e2eReady = hasToolchain() && fs.existsSync(path.join(RUNTIME_DIR, 'host.js')) && (!!CDP_URL || fs.existsSync(CHROME));
 
 // README 列出的已验证版本。基础库内部调用哪些原生接口因版本而异，本机有哪个就测哪个（CI 上只有内置的 3.7.0）
 export const VERIFIED_BASELIBS = ['2.32.3', '3.3.4', '3.5.8', '3.7.0'];
@@ -43,6 +51,59 @@ export const chromeLaunchOptions: LaunchOptions = {
     : { executablePath: CHROME }),
   args: withEagerSourcePositions()
 };
+
+/**
+ * 启动 e2e 用的浏览器。设置了 WXA_CDP_URL 时连接已有的 Chrome（浏览器可以跑在别的容器里），
+ * 这时启动参数不起作用：远程 Chrome 已经启动了，连上去只能新建上下文。
+ */
+export async function launchBrowser(options: { args?: string[]; ignoreDefaultArgs?: string[] } = {}): Promise<Browser> {
+  if (CDP_URL) return chromium.connectOverCDP(CDP_URL);
+  return chromium.launch({
+    ...chromeLaunchOptions,
+    args: withEagerSourcePositions(options.args),
+    ...(options.ignoreDefaultArgs ? { ignoreDefaultArgs: options.ignoreDefaultArgs } : {})
+  });
+}
+
+/**
+ * 连远程 Chrome 时新建上下文用的窗口大小。远程浏览器的窗口可能很小，手机模拟器会缩放到放得下，
+ * 尺寸相关的断言就按缩放后的结果失败；固定成和本机 headless 相近的大小
+ */
+const CDP_VIEWPORT = { width: 1280, height: 1000 };
+
+export function newBrowserContext(browser: Browser, options: BrowserContextOptions = {}): Promise<BrowserContext> {
+  return browser.newContext(CDP_URL ? { viewport: CDP_VIEWPORT, ...options } : options);
+}
+
+export function newBrowserPage(browser: Browser, options: BrowserContextOptions = {}): Promise<Page> {
+  return browser.newPage(CDP_URL ? { viewport: CDP_VIEWPORT, ...options } : options);
+}
+
+/** 连远程 Chrome 时开发服务器要监听所有地址，并换成远程浏览器访问得到的本机地址 */
+export function browserServerOptions(): { host?: string } {
+  return CDP_URL ? { host: '0.0.0.0' } : {};
+}
+
+/** 把开发服务器给出的本机地址换成远程 Chrome 能访问的地址；本机 Chrome 时原样返回 */
+export function browserBase(serverUrl: string): string {
+  if (!CDP_URL) return serverUrl;
+  const url = new URL(serverUrl);
+  url.hostname = remoteBrowserHost();
+  return url.origin;
+}
+
+/** 远程 Chrome 访问本机用的地址：WXA_CDP_HOST 或第一块网卡的 IPv4 */
+export function remoteBrowserHost(): string {
+  return CDP_HOST || localIPv4();
+}
+
+function localIPv4(): string {
+  const address = Object.values(os.networkInterfaces())
+    .flat()
+    .find(net => net && net.family === 'IPv4' && !net.internal)?.address;
+  if (!address) throw new Error('连远程 Chrome 时找不到本机 IPv4 地址，请设置 WXA_CDP_HOST');
+  return address;
+}
 
 export interface RunnerOptions {
   chromeArgs?: string[];
@@ -82,6 +143,7 @@ export async function startRunner(project: Record<string, string | object> | str
     }),
     port: 0,
     watch: false,
+    ...browserServerOptions(),
     baseLibVersion: options.baseLibVersion,
     baseLibCacheDir: options.baseLibCacheDir,
     devtoolsLogin: options.devtoolsLogin,
@@ -92,9 +154,9 @@ export async function startRunner(project: Record<string, string | object> | str
     logger: options.logger ?? { log: () => undefined, warn: () => undefined, error: () => undefined },
     ...options.extensions
   });
-  const base = await server.start();
-  const browser = await chromium.launch({ ...chromeLaunchOptions, args: withEagerSourcePositions(options.chromeArgs) });
-  const context = await browser.newContext({ permissions: options.permissions });
+  const base = browserBase(await server.start());
+  const browser = await launchBrowser({ args: options.chromeArgs });
+  const context = await newBrowserContext(browser, { permissions: options.permissions });
   const page = await context.newPage();
 
   return {

@@ -9,11 +9,11 @@
  */
 
 import path from 'path';
-import { Browser, chromium, Page } from 'playwright';
+import { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DevServer } from '../../packages/core/src/server/DevServer';
 import { createProject, REPO_ROOT } from '../helpers';
-import { chromeLaunchOptions, e2eReady, expectText, installedBaseLibs, Runner, startRunner, VERIFIED_BASELIBS } from './runner';
+import { browserBase, browserServerOptions, e2eReady, expectText, installedBaseLibs, launchBrowser, newBrowserPage, Runner, startRunner, VERIFIED_BASELIBS } from './runner';
 
 const RUNTIME_DIR = path.join(REPO_ROOT, 'packages/core/dist/runtime');
 
@@ -53,12 +53,13 @@ describe.skipIf(!e2eReady)('伴生 SDK 子包占位', () => {
       projectPath,
       port: 0,
       watch: false,
+      ...browserServerOptions(),
       runtimeDir: RUNTIME_DIR,
       logger: { log: () => undefined, warn: () => undefined, error: () => undefined }
     });
-    base = await server.start();
-    browser = await chromium.launch(chromeLaunchOptions);
-    page = await browser.newPage();
+    base = browserBase(await server.start());
+    browser = await launchBrowser();
+    page = await newBrowserPage(browser);
   });
 
   afterAll(async () => {

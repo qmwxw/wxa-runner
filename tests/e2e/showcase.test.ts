@@ -11,7 +11,7 @@ import { Browser, chromium, Frame, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DevServer } from '../../packages/core/src/server/DevServer';
 import { EXAMPLES, REPO_ROOT } from '../helpers';
-import { CHROME, chromeLaunchOptions, e2eReady } from './runner';
+import { browserBase, browserServerOptions, CDP_URL, CHROME, e2eReady, launchBrowser, newBrowserPage } from './runner';
 
 const RUNTIME_DIR = path.join(REPO_ROOT, 'packages/core/dist/runtime');
 
@@ -41,12 +41,13 @@ describe.skipIf(!e2eReady)('showcase 示例', () => {
       projectPath: path.join(EXAMPLES, 'showcase'),
       port: 0,
       watch: false,
+      ...browserServerOptions(),
       runtimeDir: RUNTIME_DIR,
       logger: { log: () => undefined, warn: () => undefined, error: () => undefined }
     });
-    base = await server.start();
-    browser = await chromium.launch(chromeLaunchOptions);
-    page = await browser.newPage();
+    base = browserBase(await server.start());
+    browser = await launchBrowser();
+    page = await newBrowserPage(browser);
   });
 
   afterAll(async () => {
@@ -218,7 +219,7 @@ describe.skipIf(!e2eReady)('showcase 示例', () => {
   });
 
   it('选择适应窗口后，放不下时整体缩小手机，页面内的尺寸与交互不受影响', async () => {
-    const small = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    const small = await newBrowserPage(browser, { viewport: { width: 1280, height: 720 } });
     try {
       await small.addInitScript(() => localStorage.setItem('wxa-runner:scale', 'fit'));
       await small.goto(base + '/');
@@ -251,9 +252,9 @@ describe.skipIf(!e2eReady)('showcase 示例', () => {
 
   it('页面和滚动容器不显示滚动条，也不占用页面宽度（与真机的浮层滚动条一致）', async () => {
     // Playwright 默认用 --hide-scrollbars 启动，这里去掉它，按普通浏览器的行为验证
-    const plain = await chromium.launch({ ...chromeLaunchOptions, ignoreDefaultArgs: ['--hide-scrollbars'] });
+    const plain = await launchBrowser({ ignoreDefaultArgs: ['--hide-scrollbars'] });
     try {
-      const tab = await plain.newPage();
+      const tab = await newBrowserPage(plain);
       await tab.goto(base + '/?path=pages/detail/detail&id=1');
       await tab.waitForFunction(() => window.__wxa_test_api__);
       await tab.evaluate(() => window.__wxa_test_api__.ready);
@@ -332,7 +333,8 @@ describe.skipIf(!e2eReady)('showcase 示例', () => {
     expect(await frame.evaluate(() => getComputedStyle(document.querySelector('.card')!).padding)).toBe('12px');
   });
 
-  it('默认字号固定为 16px，不受浏览器字号设置影响', async () => {
+  // 连远程 Chrome 时启动不了带指定 profile 的持久化上下文，见 launchBrowser
+  it.skipIf(CDP_URL)('默认字号固定为 16px，不受浏览器字号设置影响', async () => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'wxa-chrome-'));
     fs.mkdirSync(path.join(profile, 'Default'));
     fs.writeFileSync(path.join(profile, 'Default/Preferences'), JSON.stringify({ webkit: { webprefs: { default_font_size: 20 } } }));

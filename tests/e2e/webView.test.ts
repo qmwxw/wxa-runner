@@ -9,7 +9,7 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import type { Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { e2eReady, expectText, Runner, startRunner } from './runner';
+import { CDP_URL, e2eReady, expectText, remoteBrowserHost, Runner, startRunner } from './runner';
 
 const WEB_WXML = `
 <web-view src="{{src}}" bindload="onWebLoad"></web-view>
@@ -66,8 +66,12 @@ async function startCrossSiteH5(): Promise<{ origin: string; close(): void }> {
     const title = req.url === '/bye' ? 'Bye H5' : 'Hello H5';
     res.end(`<!doctype html><meta charset="utf-8"><h1 id="title">${title}</h1><p id="cookie">${req.headers.cookie ?? ''}</p>`);
   });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
+  // 连远程 Chrome 时它访问不到本机的 127.0.0.1：监听所有地址，并用 nip.io 域名保持和模拟器跨站。
+  // 模拟器是 http://<IPv4>:<端口>，网页是 http://<IPv4>.nip.io:<端口>，Cookie 的 SameSite 行为和本机一致
+  const remote = !!CDP_URL;
+  const host = remote ? `${remoteBrowserHost()}.nip.io` : '127.0.0.1';
+  await new Promise<void>(resolve => server.listen(0, remote ? '0.0.0.0' : '127.0.0.1', resolve));
+  return { origin: `http://${host}:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
 
 describe.skipIf(!e2eReady)('web-view', () => {

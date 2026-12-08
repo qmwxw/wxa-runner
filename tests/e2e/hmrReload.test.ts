@@ -9,7 +9,7 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { DevServer } from '../../packages/core/src/server/DevServer';
 import { RUNTIME_DIR, useHmrApp } from './hmrApp';
-import { e2eReady } from './runner';
+import { browserServerOptions, e2eReady } from './runner';
 
 describe.skipIf(!e2eReady)('热更新：退回整页刷新', () => {
   const app = useHmrApp();
@@ -105,7 +105,7 @@ describe.skipIf(!e2eReady)('热更新：退回整页刷新', () => {
     // 不经过开发服务器：模拟开发者先手动刷新，再改好 setup
     await app.server!.close();
     fs.writeFileSync(path.join(app.projectPath, 'wxa.setup.js'), 'export default {};');
-    const restarted = new DevServer({ projectPath: app.projectPath, port: Number(new URL(app.page.url()).port), watch: false, runtimeDir: RUNTIME_DIR, logger: { log: () => undefined, warn: () => undefined, error: () => undefined } });
+    const restarted = new DevServer({ projectPath: app.projectPath, port: Number(new URL(app.page.url()).port), watch: false, ...browserServerOptions(), runtimeDir: RUNTIME_DIR, logger: { log: () => undefined, warn: () => undefined, error: () => undefined } });
     app.server = restarted;
     await restarted.start();
     await app.page.reload();

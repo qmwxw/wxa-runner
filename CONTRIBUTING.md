@@ -35,6 +35,10 @@ node packages/cli/bin/wxa-runner.js dev examples/showcase --open   # 用源码�
 - 找不到编译器、基础库或 Chrome 时，依赖它们的用例会自动跳过；`pnpm test:playwright` 不跳过，找不到时直接报错
 - e2e 默认使用 Chrome 的默认安装位置（macOS 的 `/Applications/Google Chrome.app`，Windows 的 `Program Files`、`%LOCALAPPDATA%` 下的 `chrome.exe`），其他位置通过环境变量 `WXA_CHROME` 指定，如 Linux 上
   `WXA_CHROME=/usr/bin/google-chrome pnpm test`
+- 容器里不装浏览器时，用 `WXA_CDP_URL` 连接已有的 Chrome（如 browser-hub），用 `WXA_CDP_HOST` 指定浏览器访问本机用的 IPv4 地址：
+  `WXA_CDP_URL=http://192.168.48.2:9222 WXA_CDP_HOST=192.168.48.3 pnpm test`。连远程浏览器时开发服务器监听 `0.0.0.0`。
+  通过 HTTP 的非 localhost 地址访问不是安全上下文：依赖 Service Worker 的用例（Network 面板、查看器等）会失败，
+  下载文件、摄像头 / 麦克风需要的启动参数也加不到已经启动的浏览器上。`tests/playwright` 同样支持这两个环境变量。
 - 本机没有开发者工具时，`pnpm install` 装上的内置基础库和 miniprogram-compiler 就够跑全部测试
 - 现有代码是手工排版的，CI 不检查格式，也不要整仓库跑 `pnpm format`：只格式化自己新写或大改的文件，
   配置在 `.oxfmtrc.json`

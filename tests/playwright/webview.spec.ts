@@ -3,6 +3,7 @@
  */
 
 import http from 'http';
+import os from 'os';
 import { AddressInfo } from 'net';
 import { expect, test } from '@open-wxa/wxa-runner-playwright';
 
@@ -16,8 +17,17 @@ test.beforeAll(async () => {
     if (req.url?.startsWith('/coop')) res.setHeader('cross-origin-opener-policy', 'same-origin');
     res.end(`<!doctype html><meta charset="utf-8"><h1 id="title">${req.url}</h1><p id="cookie">${req.headers.cookie ?? ''}</p>`);
   });
-  await new Promise<void>(resolve => h5.listen(0, '127.0.0.1', resolve));
-  origin = `http://127.0.0.1:${(h5.address() as AddressInfo).port}`;
+  // 连远程浏览器时它访问不到本机的 127.0.0.1：监听所有地址，并用 nip.io 域名保持和模拟器跨站
+  const remote = !!process.env.WXA_CDP_URL;
+  const ip = process.env.WXA_CDP_HOST || Object.values(os.networkInterfaces()).flat()
+    .find(net => net && net.family === 'IPv4' && !net.internal)?.address;
+  let host = '127.0.0.1';
+  if (remote) {
+    if (!ip) throw new Error('连远程浏览器时找不到本机 IPv4 地址，请设置 WXA_CDP_HOST');
+    host = `${ip}.nip.io`;
+  }
+  await new Promise<void>(resolve => h5.listen(0, remote ? '0.0.0.0' : '127.0.0.1', resolve));
+  origin = `http://${host}:${(h5.address() as AddressInfo).port}`;
 });
 
 test.afterAll(() => {

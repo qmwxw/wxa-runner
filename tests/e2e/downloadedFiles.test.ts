@@ -1,7 +1,7 @@
 import http from 'http';
 import type { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { e2eReady, Runner, startRunner } from './runner';
+import { e2eReady, newBrowserContext, Runner, startRunner } from './runner';
 
 const PAGE_JS = `
 Page({
@@ -221,7 +221,7 @@ describe.skipIf(!e2eReady)('下载文件的二进制读取与用户目录复制'
     const filePath = root + '/login.json';
     const temporaryFile = await download();
     expect((await call('callFs', 'writeFile', { filePath, data: 'token-A' })).errMsg).toMatch(/:ok$/);
-    const context = await runner.page.context().browser()!.newContext();
+    const context = await newBrowserContext(runner.page.context().browser()!);
     try {
       const page = await context.newPage();
       await page.goto(runner.base + '/?path=pages/index/index');

@@ -5,11 +5,11 @@
  */
 
 import path from 'path';
-import { Browser, chromium, Page } from 'playwright';
+import { Browser, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DevServer } from '../../packages/core/src/server/DevServer';
 import { createProject, REPO_ROOT } from '../helpers';
-import { chromeLaunchOptions, e2eReady } from './runner';
+import { browserBase, browserServerOptions, e2eReady, launchBrowser, newBrowserPage } from './runner';
 
 const RUNTIME_DIR = path.join(REPO_ROOT, 'packages/core/dist/runtime');
 
@@ -89,15 +89,16 @@ describe.skipIf(!e2eReady)('setup 跳过登录', () => {
       projectPath: miniProgram(setup, overrides),
       port: 0,
       watch: false,
+      ...browserServerOptions(),
       runtimeDir: RUNTIME_DIR,
       logger: { log: () => undefined, warn: () => undefined, error: () => undefined }
     });
-    await page.goto(await server.start());
+    await page.goto(browserBase(await server.start()));
     await page.waitForFunction(() => window.__wxa_test_api__);
   };
 
   beforeAll(async () => {
-    browser = await chromium.launch(chromeLaunchOptions);
+    browser = await launchBrowser();
   });
 
   afterEach(async () => {
@@ -111,7 +112,7 @@ describe.skipIf(!e2eReady)('setup 跳过登录', () => {
   });
 
   beforeEach(async () => {
-    page = await browser.newPage();
+    page = await newBrowserPage(browser);
   });
 
   it('开发者预置 token 和登录 code 后，小程序启动即为已登录状态', async () => {
