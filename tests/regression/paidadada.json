@@ -1,0 +1,97 @@
+{
+  "name": "paidadada 核心流程",
+  "description": "首页 → 创建牌桌 → 邀请页 → 牌桌 → 记一笔 → 分数校验 → 截图",
+  "appid": "wx843ce596d3d7679f",
+  "stopOnFailure": true,
+  "steps": [
+    {
+      "action": "navigate",
+      "path": "pages/index/index",
+      "description": "打开首页"
+    },
+    {
+      "action": "assertText",
+      "selector": ".brand-title",
+      "text": "牌搭搭记分",
+      "description": "首页标题渲染"
+    },
+    {
+      "action": "click",
+      "selector": ".btn-primary",
+      "description": "点击开始一桌"
+    },
+    {
+      "action": "waitFor",
+      "selector": ".dialog-overlay",
+      "description": "昵称弹窗出现"
+    },
+    {
+      "action": "fill",
+      "selector": ".dialog--input-row input",
+      "value": "验收用户",
+      "description": "填写昵称"
+    },
+    {
+      "action": "click",
+      "selector": ".dialog--btn-primary",
+      "description": "确认开桌"
+    },
+    {
+      "action": "waitForPage",
+      "path": "pages/invite/invite",
+      "description": "进入邀请页"
+    },
+    {
+      "action": "assertText",
+      "selector": ".invite-top",
+      "text": "房间已创建",
+      "description": "邀请页显示房间已创建"
+    },
+    {
+      "action": "click",
+      "selector": ".btn-neutral",
+      "description": "进入牌桌"
+    },
+    {
+      "action": "waitForPage",
+      "path": "pages/board/board",
+      "description": "进入牌桌页"
+    },
+    {
+      "action": "assertText",
+      "selector": ".btop-l",
+      "text": "本桌记分",
+      "description": "牌桌标题渲染"
+    },
+    {
+      "action": "click",
+      "selector": ".btn-primary",
+      "description": "打开记一笔"
+    },
+    {
+      "action": "waitFor",
+      "selector": ".sheet-ok",
+      "description": "记分弹层出现"
+    },
+    {
+      "action": "click",
+      "selector": ".sheet-ok",
+      "description": "确认给默认牌友加 10 分"
+    },
+    {
+      "action": "assertExpression",
+      "target": "host",
+      "expression": "window.__wxa_test_api__.pageData().members.some(m => m.score === 10)",
+      "description": "牌桌上有 +10 分"
+    },
+    {
+      "action": "assertNoErrors",
+      "description": "没有小程序运行时错误"
+    },
+    {
+      "action": "screenshot",
+      "name": "board",
+      "description": "保存牌桌截图"
+    }
+  ]
+}

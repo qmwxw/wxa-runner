@@ -54,10 +54,12 @@ docker logs -f miniprogram-preview
 | --- | --- | --- |
 | `/workspace` | `ro` | 小程序项目，只读；后台不会修改源码 |
 | `/baselib` | `ro` | 用户提供的基础库 `.wxvpkg` |
-| `/data` | `rw` | 项目配置、后台生成的 setup、基础库解包缓存 |
+| `/data` | `rw` | 项目配置、后台生成的 setup、基础库解包缓存、测试报告、微信上传历史 |
 | `/tmp/wxa-console` | tmpfs | 编译临时文件 |
 
 `docker-compose.yml` 使用 `read_only: true` 根文件系统 + tmpfs；项目进程的临时文件都在 tmpfs 和 `/data` 下。
+
+微信上传私钥单独只读挂载：宿主机目录 `WECHAT_KEYS_DIR` → `/data/wechat/keys`，文件按 `<appid>.key` 命名，权限至少对 UID 1000 可读。私钥不会进入镜像、日志、测试报告或 MCP 响应。
 
 ## 更新与回滚
 
@@ -68,6 +70,29 @@ docker compose -f docker/docker-compose.yml up -d
 ```
 
 项目配置在 `/data/projects.json`，后台 setup 在 `/data/setups/`。删除容器不会删除命名卷 `miniprogram-preview-data`。
+
+## 测试与 MCP
+
+- 固定回归场景在镜像内 `/app/tests/regression`，通过后台的「交付」页或 `/api/projects/:id/tests/run` 运行。
+- MCP 不部署在容器里；它在 Codeg 宿主机上运行 `packages/mcp/dist/index.js`，通过 `WXA_CONSOLE_URL=http://<NAS-IP>:3300` 调用本容器。注册见 `docs/mcp.md`。
+- 微信真实上传需要设置 `WXA_WECHAT_CI_ENABLE=1`，并且每次请求带 `confirm:true`；默认所有操作都是 dry-run。
+
+## 可选 HTTPS（Service Worker）
+
+给后台和所有项目启用 HTTPS：
+
+```yaml
+services:
+  miniprogram-preview:
+    environment:
+      WXA_TLS_CERT_FILE: /certs/fullchain.pem
+      WXA_TLS_KEY_FILE: /certs/privkey.pem
+      WXA_PROJECT_PROTOCOL: https
+    volumes:
+      - ./certs:/certs:ro
+```
+
+证书必须是浏览器信任的（例如 NAS 域名的 Let's Encrypt 证书），自签名证书只能加密传输，不能让 Service Worker 注册。项目端口与后台共用同一个主机名和证书。
 
 ## 安全
 

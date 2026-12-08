@@ -61,6 +61,20 @@ export const api = {
     method: 'POST', body: JSON.stringify(action)
   }),
   closeDebug: (id: string) => request<void>(`/api/projects/${id}/debug`, { method: 'DELETE' }),
+  wechatStatus: (id: string) => request<any>(`/api/projects/${id}/wechat/status`).then(result => result.status),
+  wechatHistory: (id: string) => request<{ history: any[] }>(`/api/projects/${id}/wechat/history`).then(result => result.history),
+  wechatPreview: (id: string, body: Record<string, unknown>) => request<any>(`/api/projects/${id}/wechat/preview`, {
+    method: 'POST', body: JSON.stringify(body)
+  }),
+  wechatProgress: (id: string) => request<{ progress: any }>(`/api/projects/${id}/wechat/progress`).then(result => result.progress),
+  wechatUpload: (id: string, body: Record<string, unknown>) => request<any>(`/api/projects/${id}/wechat/upload`, {
+    method: 'POST', body: JSON.stringify(body)
+  }),
+  tests: (id: string) => request<{ scenarios: any[]; reports: any[] }>(`/api/projects/${id}/tests`),
+  runTests: (id: string, scenario?: string) => request<{ report: any }>(`/api/projects/${id}/tests/run`, {
+    method: 'POST', body: JSON.stringify({ scenario })
+  }).then(result => result.report),
+  testReports: (id: string) => request<{ reports: any[] }>(`/api/projects/${id}/tests/reports`).then(result => result.reports),
   screenshotUrl: (id: string, path?: string, fullPage = false) => {
     const params = new URLSearchParams();
     if (path) params.set('path', path);

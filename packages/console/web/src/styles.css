@@ -87,3 +87,19 @@ body {
 .setup-editor textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.55; }
 .tab-pane { padding-top: 14px; }
 .el-table .cell { font-size: 12px; }
+.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
+.project-card { border-radius: 12px; }
+.project-card-body { padding: 16px; }
+.project-card-head { display: flex; align-items: center; gap: 12px; }
+.project-icon {
+  width: 44px; height: 44px; border-radius: 12px;
+  display: grid; place-items: center; flex: 0 0 44px;
+  background: linear-gradient(135deg, #07c160, #06ad56);
+  color: #fff; font-size: 20px; font-weight: 700;
+}
+.project-card-title { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-card-meta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; font-size: 12px; color: var(--wxa-muted); }
+.project-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.project-card-actions.secondary { margin-top: 8px; padding-top: 8px; border-top: 1px solid #f0f2f5; }
+.dashboard-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.dashboard-head h2 { margin: 0; font-size: 20px; }

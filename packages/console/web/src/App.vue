@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Plus, Refresh, Search } from '@element-plus/icons-vue';
+import { Back, Plus, Refresh, Search } from '@element-plus/icons-vue';
 import { api } from './api';
 import type { ConsoleHealth, DiscoveredProject, ProjectView } from '@shared/types';
 import ProjectWorkspace from './components/ProjectWorkspace.vue';
+import ProjectCard from './components/ProjectCard.vue';
 
 const projects = ref<ProjectView[]>([]);
 const health = ref<ConsoleHealth | null>(null);
 const selectedId = ref<string | null>(null);
+const workspaceTab = ref('preview');
 const loading = ref(false);
+const busyId = ref('');
 const addVisible = ref(false);
 const addPath = ref('');
 const addName = ref('');
@@ -26,8 +29,7 @@ async function load(silent = false) {
     const [nextProjects, nextHealth] = await Promise.all([api.projects(), api.health()]);
     projects.value = nextProjects;
     health.value = nextHealth;
-    if (!selectedId.value && projects.value.length) selectedId.value = projects.value[0].id;
-    if (selectedId.value && !projects.value.some(project => project.id === selectedId.value)) selectedId.value = projects.value[0]?.id || null;
+    if (selectedId.value && !projects.value.some(project => project.id === selectedId.value)) selectedId.value = null;
   } catch (error) {
     if (!silent) ElMessage.error(`读取项目失败：${(error as Error).message}`);
   } finally {
@@ -35,8 +37,49 @@ async function load(silent = false) {
   }
 }
 
-function select(project: ProjectView) {
+/** 首次进入且没有项目时，把工作区里发现的项目自动加入，首页直接可见 */
+async function autoAddIfEmpty() {
+  if (projects.value.length) return;
+  try {
+    const found = await api.discover();
+    for (const project of found) {
+      if (!project.added) await api.add(project.path).catch(() => undefined);
+    }
+    if (found.length) await load(true);
+  } catch {
+    // 工作区不可用时保持空首页，用户仍可手动添加
+  }
+}
+
+function select(project: ProjectView, tab = 'preview') {
   selectedId.value = project.id;
+  workspaceTab.value = tab;
+}
+
+async function preview(project: ProjectView) {
+  busyId.value = project.id;
+  try {
+    if (project.state !== 'running') await api.start(project.id);
+    await load(true);
+    select(project, 'preview');
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    busyId.value = '';
+  }
+}
+
+async function cardAction(action: 'start' | 'stop' | 'restart', project: ProjectView) {
+  busyId.value = project.id;
+  try {
+    await api[action](project.id);
+    await load(true);
+    ElMessage.success(action === 'start' ? '项目已启动' : action === 'stop' ? '项目已停止' : '项目已重启');
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    busyId.value = '';
+  }
 }
 
 async function addProject() {
@@ -47,7 +90,7 @@ async function addProject() {
     addPath.value = '';
     addName.value = '';
     await load(true);
-    selectedId.value = project.id;
+    select(project, 'config');
     ElMessage.success('项目已添加');
   } catch (error) {
     ElMessage.error((error as Error).message);
@@ -81,6 +124,7 @@ async function addDiscovered(project: DiscoveredProject) {
 async function removeProject(project: ProjectView) {
   try {
     await api.remove(project.id);
+    if (selectedId.value === project.id) selectedId.value = null;
     await load(true);
     ElMessage.success('项目已删除');
   } catch (error) {
@@ -92,8 +136,9 @@ function statusText(state: string): string {
   return ({ running: '运行中', starting: '启动中', stopping: '停止中', stopped: '已停止', failed: '异常' } as Record<string, string>)[state] || state;
 }
 
-onMounted(() => {
-  void load();
+onMounted(async () => {
+  await load();
+  await autoAddIfEmpty();
   timer = window.setInterval(() => {
     if (!document.hidden) void load(true);
   }, 4000);
@@ -111,13 +156,17 @@ onBeforeUnmount(() => {
           <span class="brand-mark">微</span>
           <span>miniprogram-preview</span>
         </div>
-        <div class="muted" style="margin-top: 6px">小程序预览与智能体调试</div>
+        <div class="muted" style="margin-top: 6px">小程序预览、测试与微信上传</div>
         <div class="sidebar-actions">
           <el-button size="small" :icon="Plus" @click="addVisible = true">添加</el-button>
           <el-button size="small" :icon="Search" @click="openDiscover">发现</el-button>
         </div>
       </div>
       <div class="project-list">
+        <div class="project-item" :class="{ active: !selectedId }" @click="selectedId = null">
+          <div class="project-item-top"><span class="project-name">项目总览</span></div>
+          <div class="project-meta"><span>{{ projects.length }} 个已添加项目</span></div>
+        </div>
         <div
           v-for="project in projects"
           :key="project.id"
@@ -164,16 +213,45 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="workspace">
-        <div v-if="!selected" class="workspace-empty">
-          <el-empty description="选择左侧项目开始预览，或先添加项目" :image-size="110" />
-        </div>
-        <ProjectWorkspace
-          v-else
-          :key="selected.id"
-          :project="selected"
-          @refresh="load(true)"
-          @remove="removeProject(selected)"
-        />
+        <template v-if="!selected">
+          <div class="dashboard-head">
+            <h2>项目总览</h2>
+            <span class="muted">{{ projects.length }} 个项目</span>
+            <span class="grow" />
+            <el-button :icon="Search" @click="openDiscover">发现项目</el-button>
+            <el-button :icon="Plus" type="primary" @click="addVisible = true">添加项目</el-button>
+          </div>
+          <div v-if="projects.length" class="project-grid">
+            <ProjectCard
+              v-for="project in projects"
+              :key="project.id"
+              :project="project"
+              :busy="busyId === project.id"
+              @preview="preview(project)"
+              @start="cardAction('start', project)"
+              @stop="cardAction('stop', project)"
+              @restart="cardAction('restart', project)"
+              @delivery="select(project, 'delivery')"
+              @config="select(project, 'config')"
+              @remove="removeProject(project)"
+            />
+          </div>
+          <div v-else class="workspace-empty">
+            <el-empty description="还没有项目，点击「发现项目」或「添加项目」开始" :image-size="110" />
+          </div>
+        </template>
+        <template v-else>
+          <div class="toolbar" style="margin-top: 0; margin-bottom: 10px">
+            <el-button text :icon="Back" @click="selectedId = null">项目总览</el-button>
+          </div>
+          <ProjectWorkspace
+            :key="selected.id"
+            :project="selected"
+            :initial-tab="workspaceTab"
+            @refresh="load(true)"
+            @remove="removeProject(selected)"
+          />
+        </template>
       </div>
     </main>
 

@@ -155,7 +155,8 @@ export default defineConfig({
           { text: '借用开发者工具登录态', link: '/devtools-login' },
           { text: '热更新', link: '/hot-reload' },
           { text: '查看器', link: '/viewer' },
-          { text: '预览管理后台与 Docker', link: '/console' }
+          { text: '预览管理后台与 Docker', link: '/console' },
+          { text: 'miniprogram-devops MCP', link: '/mcp' }
         ]
       },
       {
@@ -171,6 +172,7 @@ export default defineConfig({
         text: '参考',
         items: [
           { text: '命令与环境变量', link: '/cli' },
+          { text: '开发进度与已知缺陷', link: '/progress' },
           { text: '常见问题', link: '/faq' }
         ]
       }

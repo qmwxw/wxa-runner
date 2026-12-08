@@ -32,6 +32,8 @@ services:
       - ${WORKSPACE_DIR:-/vol1/1000/miniprograms}:/workspace:ro
       # 微信基础库由用户通过合法来源提供（WeappVendor/*.wxvpkg），不以镜像形式分发
       - ${BASELIB_DIR:-/vol1/1000/wxa-baselib}:/baselib:ro
+      # 微信上传私钥：按 <appid>.key 命名，只读挂载；不要放进 Git/镜像
+      - ${WECHAT_KEYS_DIR:-/vol1/1000/wxa-wechat-keys}:/data/wechat/keys:ro
       - miniprogram-preview-data:/data
     tmpfs:
       - /tmp/wxa-console:size=512m,mode=1777

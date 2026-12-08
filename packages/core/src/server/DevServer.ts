@@ -28,6 +28,7 @@ import { randomUUID } from 'crypto';
 import { FileStore } from './FileStore';
 import fs from 'fs';
 import http, { IncomingMessage, ServerResponse } from 'http';
+import https from 'https';
 import net from 'net';
 import os from 'os';
 import path from 'path';
@@ -151,6 +152,8 @@ export interface DevServerOptions {
   extensions?: DevServerExtension[];
   /** 结构化事件，用于管理后台等外部工具；普通的日志输出不受影响 */
   events?: DevServerEvents;
+  /** 可选 TLS；需要受信任证书才能让浏览器把页面当成安全上下文（Service Worker） */
+  tls?: { key: string | Buffer; cert: string | Buffer };
   logger?: Pick<Console, 'log' | 'warn' | 'error'>;
 }
 
@@ -168,7 +171,7 @@ export class DevServer {
   private readonly device: DeviceProfile;
   private readonly logger: Pick<Console, 'log' | 'warn' | 'error'>;
   private readonly app: Express;
-  private server: http.Server | null = null;
+  private server: http.Server | https.Server | null = null;
   private socketProxy: WebSocketServer | null = null;
   private sockets: WebSocketServer | null = null;
   private watcher: ProjectWatcher | null = null;
@@ -273,7 +276,7 @@ export class DevServer {
       });
     }
 
-    const server = http.createServer(this.app);
+    const server = this.options.tls ? https.createServer(this.options.tls, this.app) : http.createServer(this.app);
     // 浏览器只发来报错，单条用不了 64KB
     this.sockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     this.sockets.on('connection', socket => {
@@ -307,7 +310,8 @@ export class DevServer {
     }
     this.server = server;
     this.lanAccess = LOCAL_HOST_OF_ANY_ADDRESS.has(host);
-    this.address = `http://${LOCAL_HOST_OF_ANY_ADDRESS.get(host) ?? host}:${port}`;
+    const protocol = this.options.tls ? 'https' : 'http';
+    this.address = `${protocol}://${LOCAL_HOST_OF_ANY_ADDRESS.get(host) ?? host}:${port}`;
     this.emit(event => event.onListening?.({ url: this.address, port }));
 
     // 启动时先取一次：新版开发者工具要先为项目开启自动化接口，第一次 wx.login 就不用等；不可用时在终端提示原因
@@ -676,7 +680,7 @@ const DEFAULT_PORT = 3000;
 export const LOCAL_HOST_OF_ANY_ADDRESS = new Map([['0.0.0.0', '127.0.0.1'], ['::', 'localhost']]);
 
 /** 开始监听，返回实际的端口。没指定端口时从 3000 起往后找空闲的，换了端口在终端提示 */
-export async function listen(server: http.Server, port: number | undefined, host: string, logger: Pick<Console, 'warn'>): Promise<number> {
+export async function listen(server: net.Server, port: number | undefined, host: string, logger: Pick<Console, 'warn'>): Promise<number> {
   // 只监听本机时固定绑定 IPv4 回环地址：Linux 上 localhost 常常同时解析到 ::1 和 127.0.0.1，
   // listen('localhost') 只绑定其中一个（通常是 ::1），而 Node 的 fetch / http 连接时走 127.0.0.1，
   // 结果服务已经启动却连不上。浏览器会同时尝试两个地址，绑定 IPv4 不影响访问

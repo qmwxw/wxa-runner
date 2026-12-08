@@ -19,6 +19,7 @@ COPY packages/compiler/package.json packages/compiler/
 COPY packages/console/package.json packages/console/
 COPY packages/core/package.json packages/core/
 COPY packages/extractor/package.json packages/extractor/
+COPY packages/mcp/package.json packages/mcp/
 COPY packages/playwright/package.json packages/playwright/
 COPY packages/viewer/package.json packages/viewer/
 RUN pnpm install --frozen-lockfile
@@ -53,6 +54,8 @@ WORKDIR /app
 COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
+# 固定回归场景由 MCP/管理后台读取
+COPY --from=build /app/tests/regression ./tests/regression
 
 # 微信基础库是腾讯版权代码，不打进镜像；由用户通过合法来源挂载到 /baselib。
 # miniprogram-compiler 是 MIT，可以保留。

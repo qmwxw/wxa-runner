@@ -15,6 +15,26 @@ description: 通过 miniprogram-preview 管理后台的多项目 REST API，发�
 - 需要截图、点击元素、填写输入框、执行页面脚本或做断言。
 - 需要给真实项目配置 CloudBase 本地 mock，避免自动化测试误连生产云。
 
+
+## 优先使用 MCP 工具
+
+Codeg 已注册 `miniprogram-devops` MCP，优先直接调用工具，不需要手写 curl：
+
+- 项目：`mini_project_list`、`mini_project_discover`、`mini_project_add`、`mini_project_get`、`mini_project_start`、`mini_project_stop`、`mini_project_restart`、`mini_project_preview`、`mini_project_pages`
+- 页面：`mini_page_navigate`、`mini_page_action`、`mini_page_state`
+- 证据：`mini_screenshot`、`mini_console`、`mini_network`
+- Mock：`mini_mock_get`、`mini_mock_set`
+- 测试：`mini_test_list`、`mini_test_run`、`mini_test_reports`、`mini_test_report`、`mini_test_screenshot`
+- 微信：`mini_wechat_status`、`mini_wechat_preview_qr`、`mini_wechat_upload`、`mini_wechat_history`
+
+典型自然语言：“启动 paidadada-jifen，创建一桌，给模拟牌友1 记 10 分，检查分数并截图”。智能体应自动按 `mini_project_list` → `mini_project_preview` → `mini_page_action` → `mini_page_state` → `mini_screenshot` 的顺序调用。
+
+工具返回结构化 JSON；失败时 `isError: true` 和 `error.code/message`。不要猜测成功，按错误码继续修复。
+
+## REST fallback
+
+以下 curl 仅在 MCP 不可用时使用。
+
 ## 连接
 
 默认地址：`http://<miniprogram-preview 所在主机>:3300`。如果设置了 `WXA_CONSOLE_TOKEN`，请求要带：
@@ -120,4 +140,16 @@ CloudBase 默认完全本地 mock，不连接真实云；未配置的云函数�
 
 ## 自动化测试
 
-发布前建议用后台 API 驱动关键路径：启动 → 首页渲染 → 路由切换 → 表单交互 → 截图 → 日志/console 无错误。真实项目验收记录见 `docs/console.md`。
+## 测试与缺陷修复流程
+
+1. 用 `mini_project_preview` 启动并打开首页。
+2. 用 `mini_page_action` 模拟真实用户操作，`mini_page_state` 读取页面 data、console 和网络。
+3. 用 `mini_screenshot` 做视觉验收。
+4. 用 `mini_test_run` 跑固定回归场景，读取 `mini_test_report` 的失败步骤和截图。
+5. 发现缺陷后修改源码（源码修改由开发工作区负责，不要通过后台写入只读工作区）。
+6. 重新编译/预览/测试，直到通过并生成报告。
+7. 需要独立审核时，把报告和截图交给另一个智能体。
+
+上传权限：默认 dry-run。真实 `mini_wechat_upload` 必须同时具备后台 `WXA_WECHAT_CI_ENABLE=1`、AppID 私钥、`real:true`、`confirm:true`；只上传开发版本，不提交审核、不正式发布。私钥不会进入工具参数或返回结果。
+
+真实项目验收记录见 `docs/console.md`，MCP 说明见 `docs/mcp.md`。

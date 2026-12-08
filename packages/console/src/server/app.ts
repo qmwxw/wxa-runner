@@ -2,17 +2,22 @@ import express, { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { ProjectManager } from '../projects/ProjectManager';
-import type { ProjectView } from '../shared/types';
+import type { ProjectView, TestScenario } from '../shared/types';
+import type { ScenarioRunner } from '../testing/ScenarioRunner';
+import type { WechatCi } from '../wechat/WechatCi';
 
 export interface ConsoleAppOptions {
   token?: string;
   webDir: string;
   manager: ProjectManager;
+  runner?: ScenarioRunner;
+  wechat?: WechatCi;
 }
 
-export function createApp({ token, webDir, manager }: ConsoleAppOptions): express.Express {
+export function createApp({ token, webDir, manager, runner, wechat }: ConsoleAppOptions): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', true);
   app.use(express.json({ limit: '2mb' }));
 
   app.use('/api', (req, res, next) => {
@@ -114,6 +119,71 @@ export function createApp({ token, webDir, manager }: ConsoleAppOptions): expres
     res.json({ project: manager.clearSetup(req.params.id) });
   });
 
+
+  app.get('/api/tests/scenarios', (req, res) => {
+    if (!runner) throw httpError(503, '测试运行器未启用');
+    res.json({ scenarios: runner.listScenarios(req.query.projectId ? String(req.query.projectId) : undefined) });
+  });
+
+
+  app.get('/api/projects/:id/wechat/status', (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    res.json({ status: wechat.status(req.params.id) });
+  });
+
+  app.get('/api/projects/:id/wechat/history', (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    res.json({ history: wechat.history(req.params.id) });
+  });
+
+  app.get('/api/projects/:id/wechat/progress', (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    res.json({ progress: wechat.progress_(req.params.id) });
+  });
+
+  app.post('/api/projects/:id/wechat/preview', asyncHandler(async (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    res.json(await wechat.preview(req.params.id, req.body || {}));
+  }));
+
+  app.post('/api/projects/:id/wechat/upload', asyncHandler(async (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    res.json(await wechat.upload(req.params.id, { version: String(req.body?.version || ''), desc: String(req.body?.desc || ''), real: req.body?.real, confirm: req.body?.confirm }));
+  }));
+
+  app.get('/api/projects/:id/tests', (req, res) => {
+    if (!runner) throw httpError(503, '测试运行器未启用');
+    mustProject(manager, req.params.id);
+    res.json({ scenarios: runner.listScenarios(req.params.id), reports: runner.listReports(req.params.id).slice(0, 20) });
+  });
+
+  app.post('/api/projects/:id/tests/run', asyncHandler(async (req, res) => {
+    if (!runner) throw httpError(503, '测试运行器未启用');
+    mustProject(manager, req.params.id);
+    const scenario: TestScenario = req.body?.definition || runner.loadScenario(String(req.body?.scenario || 'paidadada'));
+    res.json({ report: await runner.run(req.params.id, scenario) });
+  }));
+
+  app.get('/api/projects/:id/tests/reports', (req, res) => {
+    if (!runner) throw httpError(503, '测试运行器未启用');
+    mustProject(manager, req.params.id);
+    res.json({ reports: runner.listReports(req.params.id) });
+  });
+
+  app.get('/api/projects/:id/tests/reports/:reportId', (req, res) => {
+    if (!runner) throw httpError(503, '测试运行器未启用');
+    const report = runner.getReport(req.params.id, req.params.reportId);
+    if (!report) throw httpError(404, '报告不存在');
+    res.json({ report });
+  });
+
+  app.get('/api/projects/:id/tests/reports/:reportId/screenshots/:name', (req, res) => {
+    if (!runner) throw httpError(503, '测试运行器未启用');
+    const file = runner.screenshotPath(req.params.id, req.params.reportId, req.params.name);
+    if (!file) throw httpError(404, '截图不存在');
+    res.sendFile(file);
+  });
+
   app.get('/api/projects/:id/screenshot', asyncHandler(async (req, res) => {
     const project = mustProject(manager, req.params.id);
     if (project.state !== 'running' || !project.port) throw httpError(409, '项目没有运行');
@@ -145,27 +215,37 @@ export function createApp({ token, webDir, manager }: ConsoleAppOptions): expres
       case 'navigate':
         await session.navigate(String(req.body.path || ''), req.body.query || {});
         break;
+      case 'waitForPage':
+        await session.waitForPage(required(req.body.path, 'path'), req.body.timeout);
+        break;
       case 'click':
-        await session.click(required(req.body.selector, 'selector'));
+        await session.click(required(req.body.selector, 'selector'), req.body.target);
         break;
       case 'fill':
-        await session.fill(required(req.body.selector, 'selector'), String(req.body.value ?? ''));
+        await session.fill(required(req.body.selector, 'selector'), String(req.body.value ?? ''), req.body.target);
         break;
       case 'press':
         await session.press(required(req.body.key, 'key'));
         break;
       case 'evaluate':
-        return res.json({ result: await session.evaluate(required(req.body.script, 'script')) });
+        return res.json({ result: await session.evaluate(required(req.body.script, 'script'), req.body.target || 'host') });
+      case 'callPageMethod':
+        return res.json({ result: await session.callPageMethod(required(req.body.method, 'method'), Array.isArray(req.body.args) ? req.body.args : []) });
       case 'waitFor':
-        await session.waitFor({ selector: req.body.selector, text: req.body.text, timeout: req.body.timeout });
+        await session.waitFor({ selector: req.body.selector, text: req.body.text, timeout: req.body.timeout, target: req.body.target });
         break;
       case 'assert':
         return res.json({ result: await session.assert({
           selector: req.body.selector,
           text: req.body.text,
           expression: req.body.expression,
-          timeout: req.body.timeout
+          timeout: req.body.timeout,
+          target: req.body.target
         }) });
+      case 'consoleErrors':
+        return res.json({ result: await session.consoleErrors() });
+      case 'networkFailures':
+        return res.json({ result: await session.networkFailures() });
       default:
         throw httpError(400, `不支持的 action：${String(action)}`);
     }
@@ -212,7 +292,8 @@ function mustProject(manager: ProjectManager, id: string): ProjectView {
 }
 
 function withPreview(req: Request, project: ProjectView): ProjectView & { previewUrl: string | null } {
-  return { ...project, previewUrl: project.port ? `http://${publicHost(req)}:${project.port}/` : null };
+  const protocol = process.env.WXA_TLS_CERT_FILE || process.env.WXA_PROJECT_PROTOCOL === 'https' ? 'https' : req.protocol;
+  return { ...project, previewUrl: project.port ? `${protocol}://${publicHost(req)}:${project.port}/` : null };
 }
 
 function publicHost(req: Request): string {

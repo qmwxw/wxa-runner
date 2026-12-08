@@ -116,8 +116,74 @@ export interface DebugState {
   projectId: string;
   url: string;
   title: string;
+  pagePath?: string | null;
+  pageQuery?: Record<string, string>;
+  pageData?: unknown;
+  errors?: unknown[];
   console: LogEntry[];
   network: NetworkRecord[];
+}
+
+export type TestStepAction =
+  | 'navigate' | 'waitForPage' | 'click' | 'fill' | 'press' | 'evaluate'
+  | 'waitFor' | 'assertText' | 'assertExpression' | 'assertNoErrors'
+  | 'screenshot' | 'wait' | 'callPageMethod';
+
+export interface TestStep {
+  action: TestStepAction;
+  /** 说明，出报告时展示 */
+  description?: string;
+  path?: string;
+  query?: Record<string, string>;
+  selector?: string;
+  value?: string;
+  key?: string;
+  script?: string;
+  expression?: string;
+  text?: string;
+  /** 默认 miniProgram（渲染层）；host 表示宿主页面 */
+  target?: 'miniProgram' | 'host';
+  timeout?: number;
+  /** screenshot 的文件名（不含扩展名） */
+  name?: string;
+  method?: string;
+  args?: unknown[];
+}
+
+export interface TestScenario {
+  name: string;
+  description?: string;
+  appid?: string;
+  steps: TestStep[];
+  /** 默认 true：失败后停止后续步骤 */
+  stopOnFailure?: boolean;
+}
+
+export interface TestStepResult {
+  index: number;
+  action: TestStepAction;
+  description?: string;
+  ok: boolean;
+  durationMs: number;
+  error?: string;
+  screenshot?: string;
+}
+
+export interface TestReport {
+  id: string;
+  projectId: string;
+  projectName: string;
+  scenario: string;
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  ok: boolean;
+  steps: TestStepResult[];
+  consoleErrors: LogEntry[];
+  networkFailures: NetworkRecord[];
+  pagePath?: string | null;
+  screenshot?: string;
+  error?: string;
 }
 
 export interface MockConfig {

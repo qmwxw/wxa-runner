@@ -5,6 +5,7 @@
  * 编译/运行崩溃不会影响管理后台和其他项目，父进程可以干净地停掉和回收端口。
  */
 
+import fs from 'fs';
 import { DevServer } from '@open-wxa/wxa-runner-core';
 import { findDevice } from '../shared/devices';
 import type { ProjectWorkerConfig, WorkerMessage } from '../shared/types';
@@ -25,6 +26,9 @@ async function main(): Promise<void> {
 
   const { id: _deviceId, name: _deviceName, ...device } = findDevice(config.device);
   void _deviceId; void _deviceName;
+  const tls = process.env.WXA_TLS_CERT_FILE && process.env.WXA_TLS_KEY_FILE
+    ? { cert: fs.readFileSync(process.env.WXA_TLS_CERT_FILE), key: fs.readFileSync(process.env.WXA_TLS_KEY_FILE) }
+    : undefined;
   const server = new DevServer({
     projectPath: config.projectRoot,
     port: config.port,
@@ -35,6 +39,7 @@ async function main(): Promise<void> {
     baseLibVersion: config.baseLibVersion,
     baseLibCacheDir: config.baseLibCacheDir,
     setup: config.setupFile || undefined,
+    tls,
     logger: {
       log: message => send({ type: 'log', level: 'log', source: 'server', message: String(message) }),
       warn: message => send({ type: 'log', level: 'warn', source: 'server', message: String(message) }),

@@ -34,6 +34,7 @@ docker compose -f docker/docker-compose.yml up -d --build
 
 ## 功能
 
+- **项目总览首页**：直接展示所有已添加/自动发现的小程序项目，每张卡片有名称、图标、运行状态、编译状态、在线预览、启动/停止/重启、测试报告、微信二维码、上传开发版和配置入口。点击「在线预览」会自动启动项目并进入手机模拟器。
 - **项目发现/添加**：扫描工作区里的 `project.config.json`，自动解析 `miniprogramRoot`；也可以手动填写项目路径。
 - **独立运行**：每个项目一个子进程、一个端口；停止/重启不会影响其他项目，子进程异常退出会退避重启（最多 3 次）。
 - **手机模拟器**：预览页直接嵌入该项目自己的 wxa-runner 宿主页面，保留手机外壳、屏幕缩放、页面路由和热更新。
@@ -42,7 +43,9 @@ docker compose -f docker/docker-compose.yml up -d --build
 - **控制台/网络**：连接公共 browser-hub 后，为当前项目创建**独立 browser context**，查看 console、pageerror 和网络请求；关闭调解只会关闭本任务的 context，不会关闭公共浏览器或其他标签页。
 - **Mock/Setup**：在后台编辑 setup，保存在数据目录 `/data/setups/<id>.js`，不写入只读工作区；保存后自动重启。支持 `storage`、`mock`、`network.routes` 和 `cloud`（本地 CloudBase mock）。
 - **截图**：通过 browser-hub 截图，支持按当前路由和全页截图。
-- **智能体 API**：所有页面操作都有 REST 接口，见下文。
+- **固定回归测试**：`tests/regression/*.json` 场景由 Playwright 驱动，报告和截图保存在 `/data/reports`；智能体也可以通过 MCP 运行。
+- **微信官方 CI**：用 `miniprogram-ci` 生成预览二维码、上传开发版本；默认 dry-run，真实调用需要私钥和显式确认。
+- **智能体 API / MCP**：所有页面操作都有 REST 接口；`miniprogram-devops` MCP 封装同一套接口，见 [MCP](./mcp.md)。
 
 ## 环境变量
 
@@ -56,6 +59,12 @@ docker compose -f docker/docker-compose.yml up -d --build
 | `WXA_CONSOLE_PROJECT_HOST` | `0.0.0.0` | 各项目开发服务器的监听地址 |
 | `WXA_CONSOLE_TOKEN` | 空 | 设置后 `/api/*` 需要 `Authorization: Bearer <token>` |
 | `WXA_CONSOLE_PUBLIC_HOST` | 请求 Host | 生成预览地址时使用的主机名 |
+| `WXA_CONSOLE_SCENARIO_DIR` | `tests/regression` | 固定回归测试场景目录 |
+| `WXA_TLS_CERT_FILE` | 空 | 可选：后台和项目使用 HTTPS 的证书；受信任证书才能启用 Service Worker |
+| `WXA_TLS_KEY_FILE` | 空 | 可选：HTTPS 私钥 |
+| `WXA_PROJECT_PROTOCOL` | 有 TLS 时 `https` | 调试会话访问项目用的协议 |
+| `WXA_WECHAT_KEY_DIR` | `<data>/wechat/keys` | 微信上传私钥目录，按 `<appid>.key` 命名 |
+| `WXA_WECHAT_CI_ENABLE` | 空 | 设为 `1` 才允许真实调用 miniprogram-ci；仍需请求里的 `confirm:true` |
 | `WXA_CDP_URL` | 空 | 直接指定 CDP 地址；优先于自动解析 |
 | `WXA_CDP_HOST` | 自动匹配网卡 | browser-hub 访问本容器用的地址 |
 | `WXA_BROWSER_HUB_HOST` | `browser-hub` | CDP 主机名，会解析成 IP（Chromium 不接受域名 Host） |
@@ -95,10 +104,26 @@ curl http://NAS:3300/api/projects/<id>
 | POST | `/api/projects/:id/debug/actions` | `navigate` / `click` / `fill` / `press` / `evaluate` / `waitFor` / `assert` |
 | DELETE | `/api/projects/:id/debug` | 只关闭本任务的 context |
 | GET/PUT/DELETE | `/api/projects/:id/setup` | 读取/保存/清除后台 setup |
+| GET | `/api/projects/:id/tests` | 回归场景和最近报告 |
+| POST | `/api/projects/:id/tests/run` | 运行固定回归场景 `{scenario}` |
+| GET | `/api/projects/:id/tests/reports` | 测试报告列表 |
+| GET | `/api/projects/:id/tests/reports/:reportId` | 完整报告和失败详情 |
+| GET | `/api/projects/:id/tests/reports/:reportId/screenshots/:name` | 报告截图 |
+| GET | `/api/projects/:id/wechat/status` | AppID、私钥指纹、真实 CI 开关、项目合法性 |
+| POST | `/api/projects/:id/wechat/preview` | 生成预览二维码，默认 dry-run |
+| POST | `/api/projects/:id/wechat/upload` | 上传开发版本，默认 dry-run |
+| GET | `/api/projects/:id/wechat/history` | 预览/上传历史 |
+
+## 微信 CI
+
+- 私钥由管理员放到 `WXA_WECHAT_KEY_DIR/<appid>.key`，不通过前端上传、不进入日志/截图/MCP 结果。
+- 默认 dry-run；真实调用需要 `WXA_WECHAT_CI_ENABLE=1` 且请求带 `confirm:true`。
+- 上传成功只代表「微信开发版本」，不会自动提交审核、正式发布或设置体验版。
+- AppID 需要配置 IP 白名单并具备上传权限；失败原因会结构化返回。
 
 ## 已知限制
 
-- 浏览器通过 **HTTP + 局域网 IP** 访问时不是安全上下文：Service Worker 不可用，查看器、Network 面板里的 mock 地址等依赖 SW 的能力会受限。需要这些能力时使用受信任 HTTPS，或给浏览器加启动参数（不属于本后台控制范围）。
+- 浏览器通过 **HTTP + 局域网 IP** 访问时不是安全上下文：Service Worker 不可用。设置 `WXA_TLS_CERT_FILE` / `WXA_TLS_KEY_FILE` 后，后台和项目都走 HTTPS，预览地址自动使用 https；使用受信任证书（不是自签名）时 Service Worker 可用。自签名证书只能加密传输，浏览器仍会拒绝注册 SW。
 - 调试截图和 console/network 需要 browser-hub 可达；不可达时预览仍然可用，调试面板会提示连接失败。
 - 下载文件、摄像头/麦克风、专有音视频编解码依赖浏览器启动参数或编解码支持，公共浏览器不一定具备。
 - 一个项目一个端口；切换设备或修改 setup 会重启项目，页面状态会重置。
@@ -106,4 +131,4 @@ curl http://NAS:3300/api/projects/<id>
 
 ## 验收记录
 
-使用真实项目 `paidadada-jifen` 验证过：项目发现 → 启动 → 首页渲染 → 开始一桌 → 邀请页 → 牌桌 → 记一笔 → 分数更新 → 截图；CloudBase 的 `scoreRoom` 云函数通过 setup 的 `cloud.functions` 本地 mock，整个过程没有访问真实云环境。项目源码以只读方式挂载，后台只写 `/data`。
+使用真实项目 `paidadada-jifen` 验证过：项目发现 → 启动 → 首页渲染 → 开始一桌 → 邀请页 → 牌桌 → 记一笔 → 分数更新 → 截图；CloudBase 的 `scoreRoom` 云函数通过 setup 的 `cloud.functions` 本地 mock，整个过程没有访问真实云环境。固定回归场景 `tests/regression/paidadada.json` 17 步全部通过；微信预览二维码和上传均完成 dry-run 验证。项目源码以只读方式挂载，后台只写 `/data`。

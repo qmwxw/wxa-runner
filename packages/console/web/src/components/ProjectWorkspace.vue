@@ -7,11 +7,12 @@ import { DEVICE_PRESETS } from '@shared/devices';
 import type { LogEntry, ProjectView } from '@shared/types';
 import DebugPanel from './DebugPanel.vue';
 import SetupPanel from './SetupPanel.vue';
+import DeliveryPanel from './DeliveryPanel.vue';
 
-const props = defineProps<{ project: ProjectView }>();
+const props = defineProps<{ project: ProjectView; initialTab?: string }>();
 const emit = defineEmits<{ refresh: []; remove: [] }>();
 
-const activeTab = ref('preview');
+const activeTab = ref(props.initialTab || 'preview');
 const route = ref('');
 const pages = ref<string[]>([]);
 const reloadKey = ref(0);
@@ -146,6 +147,9 @@ function connectEvents() {
   };
 }
 
+watch(() => props.initialTab, value => {
+  if (value) activeTab.value = value;
+});
 watch(() => props.project.state, state => {
   if (state === 'running') {
     void loadPages();
@@ -244,6 +248,10 @@ onBeforeUnmount(() => events?.close());
 
       <el-tab-pane label="Mock / Setup" name="setup">
         <SetupPanel v-if="activeTab === 'setup'" :project="project" @refresh="emit('refresh')" />
+      </el-tab-pane>
+
+      <el-tab-pane label="交付" name="delivery">
+        <DeliveryPanel v-if="activeTab === 'delivery'" :project="project" />
       </el-tab-pane>
 
       <el-tab-pane label="配置" name="config">

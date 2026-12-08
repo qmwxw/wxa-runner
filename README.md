@@ -30,6 +30,7 @@ npx wxa-runner dev ./dist/dev/mp-weixin   # 原生小程序目录，或 uni-app 
 - [热更新](https://open-wxa.github.io/wxa-runner/hot-reload)
 - [查看器](https://open-wxa.github.io/wxa-runner/viewer)：不带源码在浏览器里运行，导出成静态站点发给别人看
 - [预览管理后台与 Docker](https://open-wxa.github.io/wxa-runner/console)：多项目管理、手机模拟器、日志、网络、Mock、截图和智能体 API
+- [miniprogram-devops MCP](https://open-wxa.github.io/wxa-runner/mcp)：让 Codeg 里的智能体用自然语言预览、调试、测试和上传小程序
 - [在 Playwright 中测试](https://open-wxa.github.io/wxa-runner/testing)
 - [uni-app 项目的 E2E 测试](https://open-wxa.github.io/wxa-runner/uni-app)
 - [在 CI 中运行](https://open-wxa.github.io/wxa-runner/ci)：Linux 上无头运行，不装开发者工具

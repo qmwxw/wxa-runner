@@ -69,7 +69,7 @@ describe.skipIf(!ready)('管理后台：公共浏览器调试会话', () => {
     expect(started.console.length).toBeGreaterThan(0);
 
     const asserted = await (await fetch(`${base}/api/projects/${projectId}/debug/actions`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'assert', expression: '!!window.__wxa_test_api__' })
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'assert', expression: '!!window.__wxa_test_api__', target: 'host' })
     })).json();
     expect(asserted.result.passed).toBe(true);
 

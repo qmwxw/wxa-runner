@@ -1,10 +1,13 @@
 import fs from 'fs';
 import http from 'http';
+import https from 'https';
 import path from 'path';
 import { createApp } from './server/app';
 import { ProjectManager } from './projects/ProjectManager';
 import { BrowserHub } from './browser/BrowserHub';
 import { workspaceRoots } from './workspace/PathGuard';
+import { ScenarioRunner } from './testing/ScenarioRunner';
+import { WechatCi } from './wechat/WechatCi';
 
 function arg(name: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
@@ -40,8 +43,15 @@ async function main(): Promise<void> {
     adminPort: options.port,
     env: Object.fromEntries(Object.entries(process.env).filter(([key, value]) => key.startsWith('WXA_') && value !== undefined)) as Record<string, string>
   });
-  const app = createApp({ manager, webDir: path.join(__dirname, 'web'), token: options.token });
-  const server = http.createServer(app);
+  const scenarioDir = path.resolve(process.env.WXA_CONSOLE_SCENARIO_DIR || path.join(__dirname, '../../..', 'tests/regression'));
+  const runner = new ScenarioRunner(manager, browser, options.dataDir, scenarioDir);
+  const wechat = new WechatCi(manager, options.dataDir);
+  const app = createApp({ manager, webDir: path.join(__dirname, 'web'), token: options.token, runner, wechat });
+  const tls = process.env.WXA_TLS_CERT_FILE && process.env.WXA_TLS_KEY_FILE
+    ? { cert: fs.readFileSync(process.env.WXA_TLS_CERT_FILE), key: fs.readFileSync(process.env.WXA_TLS_KEY_FILE) }
+    : null;
+  const server = tls ? https.createServer(tls, app) : http.createServer(app);
+  const protocol = tls ? 'https' : 'http';
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -51,7 +61,7 @@ async function main(): Promise<void> {
   const actualPort = typeof address === 'object' && address ? address.port : options.port;
   console.log('');
   console.log('  miniprogram-preview 已启动');
-  console.log(`  地址      http://${options.host === '0.0.0.0' ? 'localhost' : options.host}:${actualPort}/`);
+  console.log(`  地址      ${protocol}://${options.host === '0.0.0.0' ? 'localhost' : options.host}:${actualPort}/`);
   console.log(`  工作区    ${manager.guard.allowedRoots.join(', ')}`);
   console.log(`  数据目录  ${options.dataDir}`);
   console.log(`  基础库    ${baseLibCacheDir}`);

@@ -1,6 +1,6 @@
 import dns from 'dns/promises';
 import os from 'os';
-import { chromium, Browser, BrowserContext, Page } from 'playwright';
+import { chromium, Browser, BrowserContext, Frame, Locator, Page } from 'playwright';
 import type { DebugState, LogEntry, NetworkRecord } from '../shared/types';
 import { now } from '../shared/types';
 
@@ -151,7 +151,8 @@ export class DebugSession {
       ignoreHTTPSErrors: true
     });
     const page = await context.newPage();
-    const session = new DebugSession(projectId, `http://${host}:${port}`, context, page);
+    const protocol = process.env.WXA_PROJECT_PROTOCOL || (process.env.WXA_TLS_CERT_FILE ? 'https' : 'http');
+    const session = new DebugSession(projectId, `${protocol}://${host}:${port}`, context, page);
     await session.navigate('');
     return session;
   }
@@ -171,38 +172,78 @@ export class DebugSession {
     return this.page.screenshot({ fullPage, type: 'png' });
   }
 
-  async click(selector: string): Promise<void> {
-    await this.page.locator(selector).click({ timeout: 10000 });
+  /** 当前小程序渲染层 iframe；页面还没创建时返回 null */
+  async currentFrame(): Promise<Frame | null> {
+    const info = await this.page.evaluate(() => (window as any).__wxa_test_api__?.currentPage?.()).catch(() => null);
+    if (!info?.frameName) return null;
+    return this.page.frame({ name: info.frameName });
   }
 
-  async fill(selector: string, value: string): Promise<void> {
-    await this.page.locator(selector).fill(value, { timeout: 10000 });
+  private async locator(selector: string, target: 'miniProgram' | 'host' = 'miniProgram'): Promise<Locator> {
+    if (target === 'host') return this.page.locator(selector);
+    const frame = await this.currentFrame();
+    if (!frame) throw new Error('小程序页面还没有创建，先 navigate 到页面');
+    return frame.locator(selector);
+  }
+
+  async click(selector: string, target: 'miniProgram' | 'host' = 'miniProgram'): Promise<void> {
+    await (await this.locator(selector, target)).click({ timeout: 10000 });
+  }
+
+  async fill(selector: string, value: string, target: 'miniProgram' | 'host' = 'miniProgram'): Promise<void> {
+    await (await this.locator(selector, target)).fill(value, { timeout: 10000 });
   }
 
   async press(key: string): Promise<void> {
     await this.page.keyboard.press(key);
   }
 
-  async evaluate(script: string): Promise<unknown> {
-    return this.page.evaluate(script);
+  async evaluate(script: string, target: 'miniProgram' | 'host' = 'host'): Promise<unknown> {
+    if (target === 'host') return this.page.evaluate(script);
+    const frame = await this.currentFrame();
+    if (!frame) throw new Error('小程序页面还没有创建，先 navigate 到页面');
+    return frame.evaluate(script);
   }
 
-  async waitFor(input: { selector?: string; text?: string; timeout?: number }): Promise<void> {
+  async waitForPage(path: string, timeout = 15000): Promise<void> {
+    await this.page.evaluate(({ path, timeout }) => (window as any).__wxa_test_api__.waitForPage(path, { timeout }), { path, timeout });
+  }
+
+  async callPageMethod(method: string, args: unknown[] = []): Promise<unknown> {
+    return this.page.evaluate(({ method, args }) => (window as any).__wxa_test_api__.callPageMethod(method, ...args), { method, args });
+  }
+
+  async waitFor(input: { selector?: string; text?: string; timeout?: number; target?: 'miniProgram' | 'host' }): Promise<void> {
     const timeout = input.timeout || 10000;
-    if (input.selector) await this.page.locator(input.selector).waitFor({ timeout });
+    if (input.selector) await (await this.locator(input.selector, input.target)).waitFor({ timeout });
     if (input.text) await this.page.getByText(input.text).first().waitFor({ timeout });
   }
 
   /** 断言：表达式为真，或元素存在且包含指定文本；失败时抛出可读原因 */
-  async assert(input: { selector?: string; text?: string; expression?: string; timeout?: number }): Promise<{ passed: true }> {
+  async assert(input: { selector?: string; text?: string; expression?: string; timeout?: number; target?: 'miniProgram' | 'host' }): Promise<{ passed: true }> {
     const timeout = input.timeout || 10000;
+    const target = input.target || 'miniProgram';
     if (input.expression) {
-      const passed = await this.page.waitForFunction(`Boolean(${input.expression})`, undefined, { timeout }).then(() => true).catch(() => false);
-      if (!passed) throw new Error(`断言失败：${input.expression}`);
+      if (target === 'host') {
+        const passed = await this.page.waitForFunction(`Boolean(${input.expression})`, undefined, { timeout }).then(() => true).catch(() => false);
+        if (!passed) throw new Error(`断言失败：${input.expression}`);
+        return { passed: true };
+      }
+      // 小程序帧里没有 waitForFunction，按短间隔轮询到超时
+      const frame = await this.currentFrame();
+      if (!frame) throw new Error('小程序页面还没有创建，先 navigate 到页面');
+      const deadline = Date.now() + timeout;
+      let value = false;
+      while (Date.now() < deadline) {
+        value = Boolean(await frame.evaluate(`Boolean(${input.expression})`).catch(() => false));
+        if (value) break;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      if (!value) throw new Error(`断言失败：${input.expression}`);
       return { passed: true };
     }
     if (!input.selector) throw new Error('assert 需要 selector 或 expression');
-    const locator = this.page.locator(input.selector).first();
+    const locator = (await this.locator(input.selector, target)).first();
     await locator.waitFor({ timeout });
     if (input.text !== undefined) {
       const actual = (await locator.textContent()) || '';
@@ -212,14 +253,37 @@ export class DebugSession {
   }
 
   async state(limit = 200): Promise<DebugState> {
+    const pageInfo = await this.page.evaluate(() => {
+      const api = (window as any).__wxa_test_api__;
+      if (!api) return null;
+      try {
+        return { page: api.currentPage?.() || null, data: api.pageData?.(), errors: api.errors?.() || [] };
+      } catch {
+        return null;
+      }
+    }).catch(() => null);
     return {
       sessionId: this.projectId,
       projectId: this.projectId,
       url: this.page.url(),
       title: await this.page.title().catch(() => ''),
+      pagePath: pageInfo?.page?.path ?? null,
+      pageQuery: pageInfo?.page?.query || {},
+      pageData: pageInfo?.data,
+      errors: pageInfo?.errors,
       console: this.consoleLogs.slice(-limit),
       network: this.networkLogs.slice(-limit)
     };
+  }
+
+  /** 最近的 console error / pageerror */
+  async consoleErrors(limit = 100): Promise<LogEntry[]> {
+    return this.consoleLogs.filter(line => line.level === 'error').slice(-limit);
+  }
+
+  /** 请求失败或 4xx/5xx 的记录 */
+  async networkFailures(limit = 100): Promise<NetworkRecord[]> {
+    return this.networkLogs.filter(record => record.failed || (record.status !== undefined && record.status >= 400)).slice(-limit);
   }
 
   async close(): Promise<void> {
