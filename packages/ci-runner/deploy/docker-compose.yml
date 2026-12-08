@@ -1,8 +1,9 @@
 services:
   wechat-ci-runner:
     build:
-      context: ../../..
-      dockerfile: packages/ci-runner/docker/Dockerfile
+      # 宿主目录结构：source/ 为 Git 源码，本文件位于 /data/wechat-ci-runner/docker-compose.yml
+      context: ./source
+      dockerfile: packages/ci-runner/deploy/Dockerfile
     image: wechat-ci-runner:0.1.0
     container_name: wechat-ci-runner
     platform: linux/amd64
@@ -16,15 +17,13 @@ services:
       NODE_ENV: production
       CI_HOST: 0.0.0.0
       CI_PORT: "8310"
-      CI_RUNNER_TOKEN: ${CI_RUNNER_TOKEN:?请在 /opt/wechat-ci-runner/.env 设置 CI_RUNNER_TOKEN}
+      CI_RUNNER_TOKEN: ${CI_RUNNER_TOKEN:?请在 /data/wechat-ci-runner/.env 设置 CI_RUNNER_TOKEN}
       CI_ALLOW_REAL: ${CI_ALLOW_REAL:-0}
       CI_ALLOWED_APPIDS: ${CI_ALLOWED_APPIDS:-}
-      CI_DATA_DIR: /opt/wechat-ci-runner/data
-      CI_KEYS_DIR: /opt/wechat-ci-runner/keys
-      CI_JOBS_DIR: /opt/wechat-ci-runner/jobs
-      CI_LOGS_DIR: /opt/wechat-ci-runner/logs
-      CI_CONCURRENCY: ${CI_CONCURRENCY:-1}
+      CI_TMP_DIR: /app/tmp
+      CI_KEYS_DIR: /app/keys
       CI_TASK_TIMEOUT_MS: ${CI_TASK_TIMEOUT_MS:-600000}
+      CI_RESULT_TTL_MS: ${CI_RESULT_TTL_MS:-86400000}
       CI_MAX_PACKAGE_BYTES: ${CI_MAX_PACKAGE_BYTES:-67108864}
       CI_MAX_UNCOMPRESSED_BYTES: ${CI_MAX_UNCOMPRESSED_BYTES:-268435456}
       CI_MAX_FILES: ${CI_MAX_FILES:-20000}
@@ -32,13 +31,10 @@ services:
       CI_MIN_FREE_DISK_BYTES: ${CI_MIN_FREE_DISK_BYTES:-1073741824}
       CI_RATE_LIMIT_PER_MINUTE: ${CI_RATE_LIMIT_PER_MINUTE:-60}
       CI_TASK_RATE_LIMIT_PER_MINUTE: ${CI_TASK_RATE_LIMIT_PER_MINUTE:-10}
-      CI_HISTORY_LIMIT: ${CI_HISTORY_LIMIT:-200}
     volumes:
       # 私钥只读挂载；文件名必须是 <appid>.key。不要把密钥目录放进 source/Git。
-      - ${CI_KEYS_HOST_DIR:-/opt/wechat-ci-runner/keys}:/opt/wechat-ci-runner/keys:ro
-      - ${CI_DATA_HOST_DIR:-/opt/wechat-ci-runner/data}:/opt/wechat-ci-runner/data
-      - ${CI_JOBS_HOST_DIR:-/opt/wechat-ci-runner/jobs}:/opt/wechat-ci-runner/jobs
-      - ${CI_LOGS_HOST_DIR:-/opt/wechat-ci-runner/logs}:/opt/wechat-ci-runner/logs
+      - ./keys:/app/keys:ro
+      - ./tmp:/app/tmp
     tmpfs:
       - /tmp:size=256m,mode=1777
     read_only: true
@@ -51,7 +47,4 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-    deploy:
-      resources:
-        limits:
-          memory: 2g
+    mem_limit: 2g

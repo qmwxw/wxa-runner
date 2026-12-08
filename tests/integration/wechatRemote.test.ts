@@ -6,7 +6,6 @@ import {
   CiService,
   KeyStore,
   Logger,
-  TaskStore,
   createCiServer,
   ensureDirectories,
   loadConfig,
@@ -22,8 +21,6 @@ import { createProject, png } from '../helpers';
 const APPID = 'wx1234567890abcdef';
 const RUNNER_TOKEN = 'runner-token-1234567890';
 const CONSOLE_TOKEN = 'console-token-1234567890';
-const CONFIRM_TOKEN = 'confirm-token-1234567890';
-const OTHER_CONFIRM = 'confirm-token-0000000000';
 const FAKE_KEY = `-----BEGIN PRIVATE KEY-----\n${'A'.repeat(96)}\n-----END PRIVATE KEY-----\n`;
 const QR_PNG = png(32, 32);
 
@@ -41,8 +38,16 @@ function temp(prefix: string): string {
   return dir;
 }
 
-class RecordingExecutor implements CiExecutor {
-  readonly extracted: string[][] = [];
+class HangingExecutor implements CiExecutor {
+  preview(): Promise<CiTaskResult> {
+    return new Promise(() => undefined);
+  }
+  upload(): Promise<CiTaskResult> {
+    return new Promise(() => undefined);
+  }
+}
+
+class RecordingExecutor implements CiExecutor {  readonly extracted: string[][] = [];
   preview(request: CiExecutionRequest): Promise<CiTaskResult> {
     this.extracted.push(walk(request.projectPath, request.projectPath));
     fs.writeFileSync(request.qrcodePath, QR_PNG);
@@ -73,10 +78,8 @@ async function startRunner(executor: CiExecutor): Promise<string> {
     CI_RUNNER_TOKEN: RUNNER_TOKEN,
     CI_ALLOW_REAL: '1',
     CI_ALLOWED_APPIDS: APPID,
-    CI_DATA_DIR: path.join(dataDir, 'data'),
+    CI_TMP_DIR: path.join(dataDir, 'tmp'),
     CI_KEYS_DIR: path.join(dataDir, 'keys'),
-    CI_JOBS_DIR: path.join(dataDir, 'jobs'),
-    CI_LOGS_DIR: path.join(dataDir, 'logs'),
     CI_MIN_FREE_DISK_BYTES: '0',
     CI_RATE_LIMIT_PER_MINUTE: '1000',
     CI_TASK_RATE_LIMIT_PER_MINUTE: '1000',
@@ -84,10 +87,9 @@ async function startRunner(executor: CiExecutor): Promise<string> {
   });
   ensureDirectories(config);
   fs.writeFileSync(path.join(config.keysDir, `${APPID}.key`), FAKE_KEY, { mode: 0o600 });
-  const logger = new Logger({ dir: config.logsDir, secrets: () => [config.token], keyDirs: [config.keysDir], echo: false });
+  const logger = new Logger({ secrets: () => [config.token], keyDirs: [config.keysDir], echo: false });
   const service = new CiService({
     config,
-    store: new TaskStore(config.jobsDir, config.version, logger),
     keys: new KeyStore(config.keysDir, config.allowedAppids, logger),
     executor,
     logger,
@@ -141,7 +143,6 @@ function env(baseUrl: string, overrides: NodeJS.ProcessEnv = {}): NodeJS.Process
     WXA_WECHAT_CI_ENABLE: '1',
     WXA_WECHAT_CI_REMOTE_URL: baseUrl,
     WXA_WECHAT_CI_REMOTE_TOKEN: RUNNER_TOKEN,
-    WXA_WECHAT_CI_CONFIRM_TOKEN: CONFIRM_TOKEN,
     WXA_WECHAT_CI_ALLOWED_APPIDS: APPID,
     WXA_CONSOLE_TOKEN: CONSOLE_TOKEN,
     ...overrides
@@ -152,7 +153,7 @@ async function waitTask(wechat: WechatCi, projectId: string, taskId: string, tim
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const task = await wechat.task(projectId, taskId);
-    if (['success', 'failed', 'cancelled', 'interrupted'].includes(task.status)) return task;
+    if (['success', 'failed', 'interrupted'].includes(task.status)) return task;
     await new Promise(resolve => setTimeout(resolve, 80));
   }
   throw new Error(`远程任务 ${taskId} 等待超时`);
@@ -170,7 +171,7 @@ describe('NAS → 腾讯云 ci-runner 远程集成', () => {
       expect(status.configuredMode).toBe('remote');
       expect(status.uploadEnabled).toBe(true);
       expect(status.appidAllowed).toBe(true);
-      expect(status.confirmConfigured).toBe(true);
+      expect(status.authorizationRequired).toBe(true);
       expect(status.keyConfigured).toBe(true);
       expect(status.keyFingerprint).toMatch(/^[0-9a-f]{12}$/);
       expect(status.remote?.reachable).toBe(true);
@@ -179,19 +180,24 @@ describe('NAS → 腾讯云 ci-runner 远程集成', () => {
       const dry = await wechat.upload(projectId, { version: '1.0.0', desc: 'dry-run' });
       expect(dry.dryRun).toBe(true);
 
+      const previewAuth = wechat.createAuthorization(projectId, { action: 'preview', desc: '远程预览' });
       const preview = await wechat.preview(projectId, {
-        desc: '远程预览', real: true, confirm: true, confirmToken: CONFIRM_TOKEN, actor: 'tester'
+        desc: '远程预览', real: true, confirm: true, authorizationId: previewAuth.id, actor: 'tester'
       });
       expect(preview.mode).toBe('remote');
       expect(preview.dryRun).toBe(false);
       expect(preview.taskId).toBeTruthy();
+      await expect(wechat.preview(projectId, {
+        desc: '远程预览', real: true, confirm: true, authorizationId: previewAuth.id
+      })).rejects.toThrow(/无效|过期/);
       const previewTask = await waitTask(wechat, projectId, String(preview.taskId));
       expect(previewTask.status).toBe('success');
       const qr = await wechat.taskQrcode(projectId, previewTask.id);
       expect(qr.subarray(1, 4).toString()).toBe('PNG');
 
+      const uploadAuth = wechat.createAuthorization(projectId, { action: 'upload', version: '1.0.0-test', desc: '远程开发版本' });
       const upload = await wechat.upload(projectId, {
-        version: '1.0.0-test', desc: '远程开发版本', real: true, confirm: true, confirmToken: CONFIRM_TOKEN, actor: 'tester'
+        version: '1.0.0-test', desc: '远程开发版本', real: true, confirm: true, authorizationId: uploadAuth.id, actor: 'tester'
       });
       expect(upload.mode).toBe('remote');
       const uploadTask = await waitTask(wechat, projectId, String(upload.taskId));
@@ -216,31 +222,65 @@ describe('NAS → 腾讯云 ci-runner 远程集成', () => {
     }
   });
 
-  it('真实操作门禁：确认口令、管理端认证、AppID 白名单和远程配置', async () => {
+  it('真实操作门禁：一次性授权、管理员确认、管理端认证、AppID 白名单和远程配置', async () => {
     const baseUrl = await startRunner(new RecordingExecutor());
     const { manager, projectId, dataDir } = setupProject();
     try {
       const valid = new WechatCi(manager, dataDir, { env: env(baseUrl) });
-      await expect(valid.preview(projectId, { real: true, confirm: true })).rejects.toThrow(/确认口令/);
-      await expect(valid.preview(projectId, { real: true, confirm: true, confirmToken: OTHER_CONFIRM })).rejects.toThrow(/确认口令/);
-      await expect(valid.preview(projectId, { real: true, confirm: false, confirmToken: CONFIRM_TOKEN })).rejects.toThrow(/confirm:true/);
+      await expect(valid.preview(projectId, { real: true, confirm: true })).rejects.toThrow(/一次性任务授权/);
+      await expect(valid.preview(projectId, { real: true, confirm: false })).rejects.toThrow(/工作台确认/);
+
+      const authorization = valid.createAuthorization(projectId, { action: 'preview', desc: '授权描述' });
+      await expect(valid.preview(projectId, {
+        desc: '不同描述', real: true, confirm: true, authorizationId: authorization.id
+      })).rejects.toThrow(/不匹配/);
+      // 不匹配不会消耗授权，仍可用于匹配的操作
+      const matched = await valid.preview(projectId, {
+        desc: '授权描述', real: true, confirm: true, authorizationId: authorization.id
+      });
+      expect(matched.mode).toBe('remote');
 
       const noConsoleAuth = new WechatCi(manager, dataDir, { env: env(baseUrl, { WXA_CONSOLE_TOKEN: '' }) });
-      await expect(noConsoleAuth.preview(projectId, { real: true, confirm: true, confirmToken: CONFIRM_TOKEN })).rejects.toThrow(/管理 API 未启用认证/);
+      await expect(noConsoleAuth.preview(projectId, { real: true, confirm: true })).rejects.toThrow(/管理 API 未启用认证/);
 
       const noAllow = new WechatCi(manager, dataDir, { env: env(baseUrl, { WXA_WECHAT_CI_ALLOWED_APPIDS: '' }) });
       const noAllowStatus = await noAllow.status(projectId);
       expect(noAllowStatus.appidAllowed).toBe(false);
-      await expect(noAllow.preview(projectId, { real: true, confirm: true, confirmToken: CONFIRM_TOKEN })).rejects.toThrow(/WXA_WECHAT_CI_ALLOWED_APPIDS/);
+      await expect(noAllow.preview(projectId, { real: true, confirm: true })).rejects.toThrow(/WXA_WECHAT_CI_ALLOWED_APPIDS/);
 
       const disabled = new WechatCi(manager, dataDir, { env: env(baseUrl, { WXA_WECHAT_CI_ENABLE: '0' }) });
       expect((await disabled.status(projectId)).mode).toBe('dry-run');
-      await expect(disabled.preview(projectId, { real: true, confirm: true, confirmToken: CONFIRM_TOKEN })).rejects.toThrow(/WXA_WECHAT_CI_ENABLE/);
+      await expect(disabled.preview(projectId, { real: true, confirm: true })).rejects.toThrow(/WXA_WECHAT_CI_ENABLE/);
 
       const noRemote = new WechatCi(manager, dataDir, { env: env('http://127.0.0.1:1', { WXA_WECHAT_CI_REMOTE_TIMEOUT_MS: '1000' }) });
       const unreachable = await noRemote.status(projectId);
       expect(unreachable.remote?.reachable).toBe(false);
       expect(unreachable.uploadEnabled).toBe(false);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('执行器重启后 NAS 将未完成任务标为 interrupted，不自动重传', async () => {
+    const firstRunner = await startRunner(new HangingExecutor());
+    const secondRunner = await startRunner(new RecordingExecutor());
+    const { manager, projectId, dataDir } = setupProject();
+    try {
+      const first = new WechatCi(manager, dataDir, { env: env(firstRunner) });
+      const authorization = first.createAuthorization(projectId, { action: 'preview', desc: '中断测试' });
+      const submitted = await first.preview(projectId, {
+        desc: '中断测试', real: true, confirm: true, authorizationId: authorization.id
+      });
+      const taskId = String(submitted.taskId);
+      expect(taskId).toBeTruthy();
+
+      const second = new WechatCi(manager, dataDir, { env: env(secondRunner) });
+      const interrupted = await second.task(projectId, taskId);
+      expect(interrupted.status).toBe('interrupted');
+      expect(interrupted.error?.message).toMatch(/结果未知|不会自动重试/);
+      const history = await second.history(projectId);
+      expect(history.find(item => item.taskId === taskId)?.status).toBe('interrupted');
+      expect((await second.task(projectId, taskId)).status).toBe('interrupted');
     } finally {
       await manager.shutdown();
     }

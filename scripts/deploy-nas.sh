@@ -52,7 +52,7 @@ defaults = {
     'WXA_CDP_HOST': 'miniprogram-preview',
 }
 optional = ['WXA_CDP_URL', 'WXA_CONSOLE_TOKEN', 'WXA_WECHAT_CI_MODE', 'WXA_WECHAT_CI_ENABLE',
-            'WXA_WECHAT_CI_REMOTE_URL', 'WXA_WECHAT_CI_REMOTE_TOKEN', 'WXA_WECHAT_CI_CONFIRM_TOKEN',
+            'WXA_WECHAT_CI_REMOTE_URL', 'WXA_WECHAT_CI_REMOTE_TOKEN',
             'WXA_WECHAT_CI_ALLOWED_APPIDS', 'WXA_WECHAT_CI_REMOTE_TIMEOUT_MS']
 
 explicit = {k: (os.environ.get(k) or None) for k in list(defaults) + optional}

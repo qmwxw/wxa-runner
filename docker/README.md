@@ -83,7 +83,7 @@ docker compose -f docker/docker-compose.yml up -d
 - 固定回归场景在镜像内 `/app/tests/regression`，通过后台的「交付」页或 `/api/projects/:id/tests/run` 运行。
 - MCP 不部署在容器里；它在 Codeg 宿主机上运行 `packages/mcp/dist/index.js`。与容器同在 `browser-hub-net` 的智能体使用内部地址 `WXA_CONSOLE_URL=http://miniprogram-preview:3300`，从宿主机/局域网调用时用 `http://<NAS-IP>:3300`。注册见 `docs/mcp.md`。
 - 微信真实上传默认 dry-run。`WXA_WECHAT_CI_MODE=local` 时在本容器运行官方 miniprogram-ci；`remote` 时把安全打包产物交给腾讯云 `wechat-ci-runner`，私钥不落在 NAS。
-- 真实操作需要 `WXA_WECHAT_CI_ENABLE=1`、管理端 `WXA_CONSOLE_TOKEN`、AppID 白名单、`confirm:true` 和独立 `confirmToken`；只上传开发版本，不提交审核、不发布。
+- 真实操作需要 `WXA_WECHAT_CI_ENABLE=1`、管理端 `WXA_CONSOLE_TOKEN`、AppID 白名单，以及工作台弹窗确认后签发的一次性授权；只上传开发版本，不提交审核、不发布。
 - 腾讯云执行器部署、私钥权限、验收命令见 `packages/ci-runner/README.md`。
 
 ## 可选 HTTPS（Service Worker）

@@ -8,7 +8,6 @@ import {
   Logger,
   MiniprogramCiExecutor,
   RemoteCiClient,
-  TaskStore,
   buildUploadPackage,
   createCiServer,
   ensureDirectories,
@@ -96,10 +95,8 @@ async function startRunner(options: { executor?: CiExecutor; taskLimit?: number 
     CI_RUNNER_TOKEN: TOKEN,
     CI_ALLOW_REAL: '1',
     CI_ALLOWED_APPIDS: `${APPID},${OTHER_APPID}`,
-    CI_DATA_DIR: path.join(dataDir, 'data'),
+    CI_TMP_DIR: path.join(dataDir, 'tmp'),
     CI_KEYS_DIR: path.join(dataDir, 'keys'),
-    CI_JOBS_DIR: path.join(dataDir, 'jobs'),
-    CI_LOGS_DIR: path.join(dataDir, 'logs'),
     CI_MIN_FREE_DISK_BYTES: '0',
     CI_RATE_LIMIT_PER_MINUTE: '1000',
     CI_TASK_RATE_LIMIT_PER_MINUTE: String(options.taskLimit ?? 1000),
@@ -110,12 +107,10 @@ async function startRunner(options: { executor?: CiExecutor; taskLimit?: number 
   for (const appid of [APPID, OTHER_APPID]) {
     fs.writeFileSync(path.join(config.keysDir, `${appid}.key`), FAKE_KEY, { mode: 0o600 });
   }
-  const logger = new Logger({ dir: config.logsDir, secrets: () => [config.token], keyDirs: [config.keysDir], echo: false });
-  const store = new TaskStore(config.jobsDir, config.version, logger);
+  const logger = new Logger({ secrets: () => [config.token], keyDirs: [config.keysDir], echo: false });
   const keys = new KeyStore(config.keysDir, config.allowedAppids, logger);
   const service = new CiService({
     config,
-    store,
     keys,
     executor: options.executor || new MiniprogramCiExecutor(),
     logger,
@@ -141,7 +136,7 @@ async function waitTerminal(client: RemoteCiClient, taskId: string, timeoutMs = 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const task = await client.getTask(taskId);
-    if (['success', 'failed', 'cancelled', 'interrupted'].includes(task.status)) return task;
+    if (['success', 'failed', 'interrupted'].includes(task.status)) return task;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   throw new Error(`task ${taskId} timeout`);
@@ -172,30 +167,19 @@ describe('wechat-ci-runner HTTP 集成', () => {
     expect(fs.readdirSync(path.join(pkg.projectRoot, 'miniprogram'))).toContain('secret.key');
   });
 
-  it('幂等、重复防护、force、AppID 不一致和非法包', async () => {
-    const { client } = await startRunner({ executor: new FakeExecutor() });
+  it('重复提交去重、force、AppID 不一致和非法包', async () => {
+    const { client, dataDir } = await startRunner({ executor: new FakeExecutor() });
     const pkg = await buildProject();
     const input = {
-      appid: APPID, action: 'preview' as const, desc: 'idem', packagePath: pkg.packageFile,
+      appid: APPID, action: 'preview' as const, desc: 'dedupe', packagePath: pkg.packageFile,
       sha256: pkg.sha256, bytes: pkg.bytes, files: pkg.files
     };
-    const first = await client.submitTask({ ...input, idempotencyKey: 'idem-1' });
+    const first = await client.submitTask(input);
     await waitTerminal(client, first.task.id);
-    const second = await client.submitTask({ ...input, idempotencyKey: 'idem-1' });
-    expect(second.deduplicated).toBe(true);
-    expect(second.task.id).toBe(first.task.id);
-
-    const changed = await buildProject();
-    fs.writeFileSync(path.join(changed.projectRoot, 'miniprogram/app.js'), 'App({ changed: 1 });');
-    const work = temp('ci-changed-');
-    const changedBuilt = await buildUploadPackage({ projectRoot: changed.projectRoot, appid: APPID, outFile: path.join(work, 'changed.tgz'), workDir: work });
-    await expect(client.submitTask({
-      ...input, packagePath: path.join(work, 'changed.tgz'), sha256: changedBuilt.sha256, bytes: changedBuilt.compressedBytes,
-      idempotencyKey: 'idem-1'
-    })).rejects.toMatchObject({ status: 409, code: 'E_IDEMPOTENCY_MISMATCH' });
-
     const duplicate = await client.submitTask(input);
     expect(duplicate.deduplicated).toBe(true);
+    expect(duplicate.task.id).toBe(first.task.id);
+    expect(fs.readdirSync(path.join(dataDir, 'tmp', '.incoming'))).toEqual([]);
     const forced = await client.submitTask({ ...input, force: true });
     expect(forced.deduplicated).toBe(false);
     expect(forced.task.id).not.toBe(first.task.id);
@@ -215,7 +199,7 @@ describe('wechat-ci-runner HTTP 集成', () => {
     expect(invalidTask.error?.code).toBe('E_ARCHIVE_INVALID');
   });
 
-  it('队列并发 1，排队任务可取消，运行中上传完成后队列继续', async () => {
+  it('单并发执行，排队任务在第一个完成后继续', async () => {
     const executor = new FakeExecutor();
     executor.uploadGate = new Promise(resolve => { executor.releaseUpload = resolve; });
     const { client } = await startRunner({ executor });
@@ -233,11 +217,11 @@ describe('wechat-ci-runner HTTP 集成', () => {
       appid: APPID, action: 'upload', version: '1.0.0', desc: 'second', packagePath: pkg.packageFile, sha256: pkg.sha256, bytes: pkg.bytes
     });
     expect(second.task.status).toBe('pending');
-    const cancelled = await client.cancelTask(second.task.id);
-    expect(cancelled.task.status).toBe('cancelled');
     executor.releaseUpload?.();
-    const done = await waitTerminal(client, first.task.id);
-    expect(done.status).toBe('success');
+    const firstDone = await waitTerminal(client, first.task.id);
+    const secondDone = await waitTerminal(client, second.task.id);
+    expect(firstDone.status).toBe('success');
+    expect(secondDone.status).toBe('success');
   });
 
   it('任务上传限流', async () => {

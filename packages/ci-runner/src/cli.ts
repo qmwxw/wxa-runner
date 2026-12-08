@@ -5,21 +5,14 @@ import { KeyStore } from './keys';
 import { Logger } from './logger';
 import { CiService } from './service';
 import { createCiServer } from './server';
-import { TaskStore } from './taskStore';
 
 async function main(): Promise<void> {
   const config = loadConfig();
   ensureDirectories(config);
-  const logger = new Logger({
-    dir: config.logsDir,
-    secrets: () => [config.token],
-    keyDirs: [config.keysDir]
-  });
-  const store = new TaskStore(config.jobsDir, config.version, logger);
+  const logger = new Logger({ secrets: () => [config.token], keyDirs: [config.keysDir] });
   const keys = new KeyStore(config.keysDir, config.allowedAppids, logger);
   const service = new CiService({
     config,
-    store,
     keys,
     executor: new MiniprogramCiExecutor(),
     logger,
@@ -36,8 +29,7 @@ async function main(): Promise<void> {
   service.start();
   logger.info('wechat-ci-runner 已监听', {
     bind: `${address.host}:${address.port}`,
-    dataDir: config.dataDir,
-    jobsDir: config.jobsDir,
+    tmpDir: config.tmpDir,
     keysDir: config.keysDir,
     allowReal: config.allowReal
   });
@@ -47,7 +39,6 @@ async function main(): Promise<void> {
     if (closing) return;
     closing = true;
     logger.warn('收到退出信号', { signal });
-    service.markRunningInterrupted();
     await service.stop().catch(() => undefined);
     await runner.close().catch(() => undefined);
     process.exit(0);

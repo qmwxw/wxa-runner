@@ -10,3 +10,8 @@ test-results
 docs/.vitepress/dist
 *.log
 .DS_Store
+.env
+.env.*
+keys/
+tmp/
+.ci-runner/

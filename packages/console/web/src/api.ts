@@ -63,6 +63,10 @@ export const api = {
   closeDebug: (id: string) => request<void>(`/api/projects/${id}/debug`, { method: 'DELETE' }),
   wechatStatus: (id: string) => request<any>(`/api/projects/${id}/wechat/status`).then(result => result.status),
   wechatHistory: (id: string) => request<{ history: any[] }>(`/api/projects/${id}/wechat/history`).then(result => result.history),
+  wechatAuthorize: (id: string, body: { action: 'preview' | 'upload'; version?: string; desc?: string }) =>
+    request<{ authorization: { id: string; expiresAt: string } }>(`/api/projects/${id}/wechat/authorize`, {
+      method: 'POST', headers: { 'x-wxa-confirm-flow': 'admin-ui' }, body: JSON.stringify(body)
+    }).then(result => result.authorization),
   wechatPreview: (id: string, body: Record<string, unknown>) => request<any>(`/api/projects/${id}/wechat/preview`, {
     method: 'POST', body: JSON.stringify(body)
   }),
@@ -72,7 +76,6 @@ export const api = {
   }),
   wechatTasks: (id: string, limit = 50) => request<{ tasks: any[] }>(`/api/projects/${id}/wechat/tasks?limit=${limit}`).then(result => result.tasks),
   wechatTask: (id: string, taskId: string) => request<{ task: any }>(`/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}`).then(result => result.task),
-  wechatCancelTask: (id: string, taskId: string) => request<any>(`/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' }),
   wechatTaskQrcodeUrl: (id: string, taskId: string) => {
     const params = new URLSearchParams();
     const auth = token();

@@ -31,12 +31,11 @@ services:
       WXA_CDP_URL: ${WXA_CDP_URL:-}
       WXA_CONSOLE_TOKEN: ${WXA_CONSOLE_TOKEN:-}
       # 微信 CI：local 保留本机 miniprogram-ci，remote 把打包产物交给腾讯云执行器。
-      # 默认 dry-run；真实操作还需要 AppID 白名单、独立确认口令和管理端 Token。
+      # 默认 dry-run；真实操作需要工作台一次性确认、AppID 白名单和管理端 Token。
       WXA_WECHAT_CI_MODE: ${WXA_WECHAT_CI_MODE:-local}
       WXA_WECHAT_CI_ENABLE: ${WXA_WECHAT_CI_ENABLE:-}
       WXA_WECHAT_CI_REMOTE_URL: ${WXA_WECHAT_CI_REMOTE_URL:-}
       WXA_WECHAT_CI_REMOTE_TOKEN: ${WXA_WECHAT_CI_REMOTE_TOKEN:-}
-      WXA_WECHAT_CI_CONFIRM_TOKEN: ${WXA_WECHAT_CI_CONFIRM_TOKEN:-}
       WXA_WECHAT_CI_ALLOWED_APPIDS: ${WXA_WECHAT_CI_ALLOWED_APPIDS:-}
       WXA_WECHAT_CI_REMOTE_TIMEOUT_MS: ${WXA_WECHAT_CI_REMOTE_TIMEOUT_MS:-10000}
       # 项目端口分配范围，需与上面的预览端口映射一致

@@ -4,16 +4,20 @@ import path from 'path';
 import zlib from 'zlib';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  CiService,
   KeyStore,
   Logger,
   RateLimiter,
   TaskQueue,
-  TaskStore,
   assertPackageTreeIsClean,
   buildUploadPackage,
+  ensureDirectories,
   extractArchive,
+  loadConfig,
   redactText,
-  secureEquals
+  secureEquals,
+  type CiExecutor,
+  type CiTaskResult
 } from '@open-wxa/wxa-ci-runner';
 
 const temps: string[] = [];
@@ -31,6 +35,11 @@ function write(root: string, relative: string, content = ''): void {
 }
 
 const FAKE_KEY = `-----BEGIN PRIVATE KEY-----\n${'A'.repeat(96)}\n-----END PRIVATE KEY-----\n`;
+
+const FakeExecutor: CiExecutor = {
+  preview: (): Promise<CiTaskResult> => Promise.resolve({ qrcode: false, message: 'fake' }),
+  upload: (): Promise<CiTaskResult> => Promise.resolve({ qrcode: false, message: 'fake' })
+};
 
 afterAll(() => {
   for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
@@ -125,7 +134,17 @@ describe('ci-runner 归档安全', () => {
   });
 });
 
-describe('ci-runner 密钥、队列与恢复', () => {
+describe('ci-runner 内存任务与安全', () => {
+  it('真实执行必须配置 AppID 白名单', () => {
+    expect(() => loadConfig({ CI_RUNNER_TOKEN: 'runner-token-1234567890', CI_ALLOW_REAL: '1' }))
+      .toThrow(/CI_ALLOWED_APPIDS/);
+    expect(loadConfig({
+      CI_RUNNER_TOKEN: 'runner-token-1234567890',
+      CI_ALLOW_REAL: '1',
+      CI_ALLOWED_APPIDS: 'wx1234567890abcdef'
+    }).allowedAppids).toEqual(['wx1234567890abcdef']);
+  });
+
   it('KeyStore 只返回指纹，拒绝符号链接和白名单外 AppID', () => {
     const dir = temp('ci-keys-');
     const logger = new Logger({ echo: false });
@@ -142,20 +161,36 @@ describe('ci-runner 密钥、队列与恢复', () => {
     expect(() => store.require('wxffffffffffffffff')).toThrow(/白名单/);
   });
 
-  it('TaskStore 重启后把运行中任务标成 interrupted，并恢复有包的 pending 任务', () => {
-    const jobs = temp('ci-jobs-');
-    const logger = new Logger({ echo: false });
-    const store = new TaskStore(jobs, '0.1.0', logger);
-    const running = store.create({ id: store.newId(), appid: 'wx1234567890abcdef', action: 'upload', version: '1.0.0', desc: 'x', cancelRequested: false, runnerVersion: '0.1.0', createdAt: '', updatedAt: '' } as any);
-    store.update(running.id, { status: 'running' });
-    const pending = store.create({ id: store.newId(), appid: 'wx1234567890abcdef', action: 'preview', idempotencyKey: null, requestHash: null, createdAt: '', updatedAt: '' } as any);
-    fs.writeFileSync(store.packagePath(pending.id), 'pkg');
-
-    const reopened = new TaskStore(jobs, '0.1.0', logger);
-    const resumable = reopened.recoverPending();
-    expect(reopened.get(running.id)?.status).toBe('interrupted');
-    expect(resumable.map(task => task.id)).toContain(pending.id);
-    expect(reopened.get(pending.id)?.status).toBe('pending');
+  it('启动只清理旧临时目录，不恢复任何历史任务', async () => {
+    const dataDir = temp('ci-data-');
+    const config = loadConfig({
+      CI_RUNNER_TOKEN: 'runner-token-1234567890',
+      CI_TMP_DIR: path.join(dataDir, 'tmp'),
+      CI_KEYS_DIR: path.join(dataDir, 'keys'),
+      CI_MIN_FREE_DISK_BYTES: '0'
+    });
+    ensureDirectories(config);
+    fs.mkdirSync(path.join(config.tmpDir, 'old-task'), { recursive: true });
+    fs.writeFileSync(path.join(config.tmpDir, 'old-task', 'package.tgz'), 'stale');
+    fs.mkdirSync(path.join(config.tmpDir, '.incoming'), { recursive: true });
+    fs.writeFileSync(path.join(config.tmpDir, '.incoming', 'partial.tgz'), 'stale');
+    const service = new CiService({
+      config,
+      keys: new KeyStore(config.keysDir, config.allowedAppids, new Logger({ echo: false })),
+      executor: FakeExecutor,
+      logger: new Logger({ echo: false }),
+      limits: {
+        maxCompressedBytes: config.maxPackageBytes,
+        maxUncompressedBytes: config.maxUncompressedBytes,
+        maxFiles: config.maxFiles,
+        maxFileBytes: config.maxFileBytes
+      }
+    });
+    service.start();
+    expect(fs.existsSync(path.join(config.tmpDir, 'old-task'))).toBe(false);
+    expect(fs.existsSync(path.join(config.tmpDir, '.incoming'))).toBe(false);
+    expect(await service.status()).toMatchObject({ queue: { pending: 0, running: 0 } });
+    await service.stop();
   });
 
   it('FIFO 队列并发 1 且不重复入队', async () => {
@@ -164,7 +199,7 @@ describe('ci-runner 密钥、队列与恢复', () => {
     let maxActive = 0;
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    const queue = new TaskQueue(1, async id => {
+    const queue = new TaskQueue(async id => {
       active += 1;
       maxActive = Math.max(maxActive, active);
       order.push(id);

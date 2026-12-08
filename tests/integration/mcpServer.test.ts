@@ -36,12 +36,17 @@ describe.skipIf(!ready)('miniprogram-devops MCP', () => {
     const { tools } = await client.listTools();
     const names = tools.map((tool: any) => tool.name);
     expect(names.length).toBeGreaterThanOrEqual(20);
-    for (const name of ['mini_health', 'mini_project_list', 'mini_project_preview', 'mini_page_action', 'mini_test_run', 'mini_wechat_upload', 'mini_wechat_tasks', 'mini_wechat_task_status', 'mini_wechat_task_qrcode', 'mini_wechat_task_cancel']) {
+    for (const name of ['mini_health', 'mini_project_list', 'mini_project_preview', 'mini_page_action', 'mini_test_run', 'mini_wechat_upload', 'mini_wechat_tasks', 'mini_wechat_task_status', 'mini_wechat_task_qrcode']) {
       expect(names).toContain(name);
     }
+    expect(names).not.toContain('mini_wechat_task_cancel');
     const preview = tools.find((tool: any) => tool.name === 'mini_wechat_preview_qr');
-    expect(preview.inputSchema.properties.confirmToken).toBeTruthy();
-    expect(preview.inputSchema.properties.real).toBeTruthy();
+    expect(preview.inputSchema.properties.confirmToken).toBeUndefined();
+    expect(preview.inputSchema.properties.real).toBeUndefined();
+    expect(preview.inputSchema.properties.confirm).toBeUndefined();
+    const upload = tools.find((tool: any) => tool.name === 'mini_wechat_upload');
+    expect(upload.inputSchema.properties.confirmToken).toBeUndefined();
+    expect(upload.inputSchema.properties.real).toBeUndefined();
     const health = await client.callTool({ name: 'mini_health', arguments: {} });
     expect(health.isError).not.toBe(true);
     const text = health.content.find((item: any) => item.type === 'text')?.text || '';

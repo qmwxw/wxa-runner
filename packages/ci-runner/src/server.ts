@@ -4,13 +4,11 @@ import fsp from 'fs/promises';
 import http, { IncomingMessage, ServerResponse } from 'http';
 import path from 'path';
 import type { AddressInfo } from 'net';
-import { AuditLog } from './audit';
 import type { CiRunnerConfig } from './config';
 import { CiError, asCiError, badRequest, notFound, unauthorized } from './errors';
 import type { Logger } from './logger';
 import {
   CI_API_PREFIX,
-  CI_IDEMPOTENCY_HEADER,
   CI_OPERATOR_HEADER,
   CI_SERVICE_NAME,
   CI_SHA256_HEADER,
@@ -34,7 +32,6 @@ export interface CiServer {
 
 export function createCiServer(options: CiServerOptions): CiServer {
   const { config, service, logger } = options;
-  const audit = new AuditLog(path.join(config.logsDir), logger);
   const generalLimiter = new RateLimiter(config.rateLimitPerMinute);
   const taskLimiter = new RateLimiter(config.taskRateLimitPerMinute);
   const startedAt = Date.now();
@@ -43,7 +40,9 @@ export function createCiServer(options: CiServerOptions): CiServer {
   const server = http.createServer((req, res) => {
     void handle(req, res).catch(error => {
       const ciError = asCiError(error);
-      if (ciError.status >= 500) logger.error('请求处理失败', { method: req.method, path: req.url, code: ciError.code, message: ciError.message });
+      if (ciError.status >= 500) {
+        logger.error('请求处理失败', { method: req.method, path: req.url, code: ciError.code, message: ciError.message });
+      }
       sendError(res, ciError);
     });
   });
@@ -73,11 +72,10 @@ export function createCiServer(options: CiServerOptions): CiServer {
       return;
     }
 
-    // 所有业务接口都必须认证；/health 只做容器存活检查，不暴露密钥/队列细节。
     if (!route.startsWith(CI_API_PREFIX)) throw notFound('接口不存在', 'E_ROUTE_NOT_FOUND');
     const supplied = bearerToken(req);
     if (!supplied || !tokenEquals(config.token, supplied)) {
-      audit.write({ ip, method, route, status: 401, ok: false, message: '认证失败' });
+      logger.warn('执行器认证失败', { ip, method, route });
       res.setHeader('www-authenticate', 'Bearer');
       throw unauthorized();
     }
@@ -93,19 +91,7 @@ export function createCiServer(options: CiServerOptions): CiServer {
       return;
     }
     if (route === `${CI_API_PREFIX}/status` && method === 'GET') {
-      const appid = url.searchParams.get('appid') || undefined;
-      sendJson(res, 200, await service.status(appid));
-      return;
-    }
-    if (route === `${CI_API_PREFIX}/tasks` && method === 'GET') {
-      const limit = clampInt(url.searchParams.get('limit'), 50, 1, 500);
-      const tasks = service.list({
-        appid: url.searchParams.get('appid') || undefined,
-        action: url.searchParams.get('action') || undefined,
-        status: url.searchParams.get('status') || undefined,
-        limit
-      });
-      sendJson(res, 200, { tasks, total: tasks.length });
+      sendJson(res, 200, await service.status(url.searchParams.get('appid') || undefined));
       return;
     }
     if (route === `${CI_API_PREFIX}/tasks` && method === 'POST') {
@@ -113,7 +99,7 @@ export function createCiServer(options: CiServerOptions): CiServer {
       return;
     }
 
-    const match = /^\/api\/v1\/tasks\/([0-9a-f]{16,32})(\/cancel|\/qrcode)?$/i.exec(route);
+    const match = /^\/api\/v1\/tasks\/([0-9a-f]{16,32})(\/qrcode)?$/i.exec(route);
     if (!match) throw notFound('接口不存在', 'E_ROUTE_NOT_FOUND');
     const id = match[1].toLowerCase();
     const suffix = match[2];
@@ -124,8 +110,7 @@ export function createCiServer(options: CiServerOptions): CiServer {
       return;
     }
     if (suffix === '/qrcode' && method === 'GET') {
-      const task = service.get(id);
-      if (!task) throw notFound(`任务不存在：${id}`, 'E_TASK_NOT_FOUND');
+      if (!service.get(id)) throw notFound(`任务不存在：${id}`, 'E_TASK_NOT_FOUND');
       const file = service.qrcodePath(id);
       if (!file) throw notFound('该任务没有可用的预览二维码', 'E_QRCODE_NOT_FOUND');
       const buffer = await fsp.readFile(file);
@@ -133,23 +118,6 @@ export function createCiServer(options: CiServerOptions): CiServer {
       res.setHeader('content-length', String(buffer.length));
       res.statusCode = 200;
       res.end(buffer);
-      return;
-    }
-    if (suffix === '/cancel' && method === 'POST') {
-      const result = service.cancel(id);
-      audit.write({
-        ip,
-        actor: req.headers[CI_OPERATOR_HEADER] as string | undefined,
-        method,
-        route,
-        taskId: id,
-        appid: result.task.appid,
-        action: result.task.action,
-        status: 200,
-        ok: true,
-        message: result.message
-      });
-      sendJson(res, 200, result);
       return;
     }
     throw notFound('接口不存在', 'E_ROUTE_NOT_FOUND');
@@ -168,7 +136,6 @@ export function createCiServer(options: CiServerOptions): CiServer {
     const version = url.searchParams.get('version') || undefined;
     const desc = url.searchParams.get('desc') || undefined;
     const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true';
-    const idempotencyKey = sanitizeIdempotencyKey(req.headers[CI_IDEMPOTENCY_HEADER]);
     const actor = sanitizeActor(req.headers[CI_OPERATOR_HEADER]);
     const declaredSha = String(req.headers[CI_SHA256_HEADER] || '').toLowerCase();
     if (declaredSha && !/^[0-9a-f]{64}$/.test(declaredSha)) throw badRequest('x-content-sha256 格式不正确');
@@ -179,7 +146,7 @@ export function createCiServer(options: CiServerOptions): CiServer {
       throw new CiError('E_PACKAGE_TOO_LARGE', `上传包超过上限：${contentLength} 字节`, 413);
     }
 
-    const dir = path.join(config.jobsDir, '.incoming');
+    const dir = path.join(config.tmpDir, '.incoming');
     await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
     const temporary = path.join(dir, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.tgz`);
     let received: { bytes: number; sha256: string };
@@ -209,31 +176,29 @@ export function createCiServer(options: CiServerOptions): CiServer {
         sha256: received.sha256,
         bytes: received.bytes,
         files: declaredFiles || undefined,
-        idempotencyKey,
         actor,
         force
       });
-      audit.write({
+      logger.info('远程任务提交', {
         ip,
         actor,
-        method: 'POST',
-        route: url.pathname,
-        action,
         appid,
+        action,
         taskId: result.task.id,
-        status: 202,
-        ok: true,
-        message: result.deduplicated ? '命中幂等/重复防护，返回已有任务' : '任务已进入队列'
+        deduplicated: result.deduplicated
       });
+      if (result.deduplicated) await fsp.rm(temporary, { force: true });
       sendJson(res, result.deduplicated ? 200 : 202, {
         task: result.task,
         ...(result.deduplicated ? { deduplicated: true } : {})
       }, { 'x-ci-task-id': result.task.id, ...(result.deduplicated ? { 'x-ci-deduplicated': 'true' } : {}) });
     } catch (error) {
-      await fsp.rm(temporary, { force: true });
       const ciError = asCiError(error);
-      audit.write({ ip, actor, method: 'POST', route: url.pathname, action, appid, status: ciError.status, ok: false, message: ciError.message });
+      logger.warn('远程任务提交失败', { ip, actor, appid, action, code: ciError.code, message: ciError.message });
       throw ciError;
+    } finally {
+      // 去重命中时 service 不会接管临时包，这里统一清理
+      await fsp.rm(temporary, { force: true });
     }
   }
 
@@ -270,16 +235,6 @@ function bearerToken(req: IncomingMessage): string {
 
 function clientIp(req: IncomingMessage): string {
   return req.socket.remoteAddress || 'unknown';
-}
-
-function sanitizeIdempotencyKey(value: unknown): string | null {
-  const text = Array.isArray(value) ? value[0] : value;
-  if (typeof text !== 'string') return null;
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  // oxlint-disable-next-line no-control-regex -- 拒绝请求头里的控制字符
-  if (trimmed.length > 128 || /[\u0000-\u001f]/.test(trimmed)) throw badRequest('Idempotency-Key 不合法');
-  return trimmed;
 }
 
 function clampInt(raw: string | null, fallback: number, min: number, max: number): number {

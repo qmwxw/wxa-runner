@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { Upload, View } from '@element-plus/icons-vue';
 import { api } from '../api';
 import type { ProjectView, TestReport } from '@shared/types';
@@ -20,14 +20,12 @@ const uploadVisible = ref(false);
 const version = ref(defaultVersion());
 const desc = ref('wxa-runner 验收版本');
 const realUpload = ref(false);
-const confirmToken = ref('');
 const uploadResult = ref<any>(null);
 const progress = ref<any>(null);
 const activeTask = ref<any>(null);
 const realReady = computed(() => Boolean(
   status.value?.uploadEnabled &&
   status.value?.keyConfigured &&
-  status.value?.confirmConfigured &&
   status.value?.appidAllowed
 ));
 
@@ -35,6 +33,26 @@ function defaultVersion(): string {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, '0');
   return `0.1.0-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}`;
+}
+
+async function requestRealAuthorization(
+  action: 'preview' | 'upload',
+  options: { version?: string; desc?: string }
+): Promise<string | null> {
+  const summary = action === 'preview'
+    ? '将通过官方 miniprogram-ci 生成真实微信预览二维码。'
+    : `将通过官方 miniprogram-ci 上传开发版本 ${options.version || ''}，不会提交审核或正式发布。`;
+  try {
+    await ElMessageBox.confirm(
+      `${summary} AppID：${status.value?.appid || props.project.appid}；执行模式：${status.value?.mode || 'remote'}；版本描述：${options.desc || '—'}`,
+      '确认真实微信操作',
+      { type: 'warning', confirmButtonText: '确认并执行', cancelButtonText: '取消', distinguishCancelAndClose: true }
+    );
+  } catch {
+    return null;
+  }
+  const authorization = await api.wechatAuthorize(props.project.id, { action, ...options });
+  return authorization.id;
 }
 
 async function load() {
@@ -75,11 +93,17 @@ async function previewQr() {
   loading.value = true;
   activeTask.value = null;
   try {
+    let authorizationId: string | undefined;
+    if (realPreview.value) {
+      const authorization = await requestRealAuthorization('preview', { desc: desc.value });
+      if (!authorization) return;
+      authorizationId = authorization;
+    }
     const result = await api.wechatPreview(props.project.id, {
       desc: desc.value,
       real: realPreview.value,
       confirm: realPreview.value,
-      confirmToken: realPreview.value ? confirmToken.value : undefined
+      authorizationId
     });
     if (result.task) {
       qr.value = '';
@@ -105,15 +129,21 @@ async function previewQr() {
 
 async function upload() {
   loading.value = true;
-  progress.value = { message: '准备上传', percent: 0 };
   activeTask.value = null;
   try {
+    let authorizationId: string | undefined;
+    if (realUpload.value) {
+      const authorization = await requestRealAuthorization('upload', { version: version.value, desc: desc.value });
+      if (!authorization) return;
+      authorizationId = authorization;
+    }
+    progress.value = { message: '准备上传', percent: 0 };
     const result = await api.wechatUpload(props.project.id, {
       version: version.value,
       desc: desc.value,
       real: realUpload.value,
       confirm: realUpload.value,
-      confirmToken: realUpload.value ? confirmToken.value : undefined
+      authorizationId
     });
     uploadResult.value = result;
     if (result.task) {
@@ -145,7 +175,7 @@ async function pollTask(taskId: string): Promise<any> {
     const task = await api.wechatTask(props.project.id, taskId);
     activeTask.value = task;
     progress.value = { message: task.progress?.message || task.status, percent: task.progress?.percent || 0 };
-    if (['success', 'failed', 'cancelled', 'interrupted'].includes(task.status)) return task;
+    if (['success', 'failed', 'interrupted'].includes(task.status)) return task;
     await new Promise(resolve => setTimeout(resolve, 1200));
   }
   throw new Error('等待远程任务超时；任务可能仍在执行，请稍后刷新历史');
@@ -160,7 +190,6 @@ function showTaskQr(row: any) {
 function statusType(status?: string): string {
   if (status === 'success') return 'success';
   if (status === 'failed' || status === 'interrupted') return 'danger';
-  if (status === 'cancelled') return 'info';
   return 'warning';
 }
 
@@ -247,14 +276,14 @@ onMounted(load);
           </el-descriptions-item>
           <el-descriptions-item label="真实 CI">
             <el-tag :type="status?.uploadEnabled ? 'warning' : 'info'" size="small">
-              {{ status?.uploadEnabled ? '已启用（仍需确认口令）' : 'dry-run' }}
+              {{ status?.uploadEnabled ? '已启用（工作台确认）' : 'dry-run' }}
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="AppID 白名单">
             <el-tag :type="status?.appidAllowed ? 'success' : 'danger'" size="small">{{ status?.appidAllowed ? '允许' : '不允许' }}</el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="确认口令">
-            <el-tag :type="status?.confirmConfigured ? 'success' : 'danger'" size="small">{{ status?.confirmConfigured ? '已配置' : '未配置' }}</el-tag>
+          <el-descriptions-item label="真实操作确认">
+            <el-tag type="success" size="small">工作台一次性授权</el-tag>
           </el-descriptions-item>
         </el-descriptions>
 
@@ -270,9 +299,8 @@ onMounted(load);
 
         <div class="toolbar">
           <el-checkbox v-model="realPreview" :disabled="!realReady">
-            真实调用微信（需要私钥、IP 白名单和确认口令）
+            真实调用微信（需要私钥、AppID 白名单，并在弹窗中确认）
           </el-checkbox>
-          <el-input v-if="realPreview || realUpload" v-model="confirmToken" type="password" show-password placeholder="真实操作确认口令" style="width: 220px" />
           <el-button type="primary" :icon="View" :loading="loading" @click="previewQr">生成微信预览二维码</el-button>
           <el-button :icon="Upload" :loading="loading" @click="uploadVisible = true">上传开发版本</el-button>
         </div>
@@ -340,13 +368,10 @@ onMounted(load);
         </el-form-item>
         <el-form-item label="真实上传">
           <el-switch v-model="realUpload" :disabled="!realReady" />
-          <span class="muted" style="margin-left: 8px">上传到微信开发版本，不提交审核、不发布</span>
-        </el-form-item>
-        <el-form-item v-if="realUpload" label="确认口令">
-          <el-input v-model="confirmToken" type="password" show-password placeholder="向管理员获取的真实操作确认口令" />
+          <span class="muted" style="margin-left: 8px">上传到微信开发版本，不提交审核、不发布；点击“开始上传”后还会弹出确认</span>
         </el-form-item>
       </el-form>
-      <el-alert v-if="realUpload" type="warning" :closable="false" title="将调用官方 miniprogram-ci 上传；请确认已获得上传授权、AppID 白名单和 IP 白名单。成功也只代表开发版本。" />
+      <el-alert v-if="realUpload" type="warning" :closable="false" title="确认后会由 NAS 签发一次性任务授权，再由官方 miniprogram-ci 上传；成功也只代表开发版本。" />
       <template #footer>
         <el-button @click="uploadVisible = false">取消</el-button>
         <el-button type="primary" :loading="loading" @click="upload">开始上传</el-button>

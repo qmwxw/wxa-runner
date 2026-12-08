@@ -4,29 +4,15 @@ export const CI_SERVICE_NAME = 'wechat-ci-runner';
 export const CI_API_PREFIX = '/api/v1';
 export const CI_DEFAULT_PORT = 8310;
 export const CI_HEALTH_PATH = '/health';
-export const CI_IDEMPOTENCY_HEADER = 'idempotency-key';
 export const CI_OPERATOR_HEADER = 'x-wxa-operator';
 export const CI_SHA256_HEADER = 'x-content-sha256';
 
-export const CI_TASK_STATUSES = [
-  'pending',
-  'preparing',
-  'running',
-  'success',
-  'failed',
-  'cancelled',
-  'interrupted'
-] as const;
+export const CI_TASK_STATUSES = ['pending', 'running', 'success', 'failed', 'interrupted'] as const;
 
 export type CiTaskStatus = (typeof CI_TASK_STATUSES)[number];
 export type CiAction = 'preview' | 'upload';
 
-export const CI_TERMINAL_STATUSES: ReadonlySet<CiTaskStatus> = new Set([
-  'success',
-  'failed',
-  'cancelled',
-  'interrupted'
-]);
+export const CI_TERMINAL_STATUSES: ReadonlySet<CiTaskStatus> = new Set(['success', 'failed', 'interrupted']);
 
 export function isTerminalStatus(status: CiTaskStatus): boolean {
   return CI_TERMINAL_STATUSES.has(status);
@@ -70,7 +56,7 @@ export interface CiTaskResult {
   message: string;
 }
 
-/** 持久化到磁盘的任务记录，绝不包含私钥、Token 或私钥路径。 */
+/** 执行器内存中的任务记录，不写盘；容器重启后由 NAS 标记为中断/未知。 */
 export interface CiTask {
   id: string;
   appid: string;
@@ -86,12 +72,8 @@ export interface CiTask {
   error?: CiTaskError | null;
   result?: CiTaskResult | null;
   package?: CiPackageInfo | null;
-  cancelRequested: boolean;
-  note?: string | null;
-  idempotencyKey?: string | null;
-  requestHash?: string | null;
   runnerVersion: string;
-  /** 发起方标识，只用于审计，不参与鉴权 */
+  /** 发起方标识，只用于日志审计，不参与鉴权 */
   actor?: string | null;
 }
 
@@ -99,13 +81,13 @@ export interface CiKeyStatus {
   appid: string;
   keyConfigured: boolean;
   keyFingerprint: string | null;
-  /** 是否在 CI_ALLOWED_APPIDS 白名单内；白名单为空时，有私钥即视为允许 */
+  /** 是否在 CI_ALLOWED_APPIDS 白名单内；真实执行时配置层要求白名单非空 */
   allowed: boolean;
   keyError?: string;
 }
 
 export interface CiQueueStatus {
-  concurrency: number;
+  concurrency: 1;
   pending: number;
   running: number;
 }
@@ -134,23 +116,12 @@ export interface CiHealthResponse {
   uptimeSeconds: number;
 }
 
-export interface CiTaskListResponse {
-  tasks: CiTask[];
-  total: number;
-}
-
 export interface CiTaskResponse {
   task: CiTask;
-  /** 命中幂等键或重复上传防护时返回已有任务 */
+  /** 命中相同内容防护时返回已有任务 */
   deduplicated?: boolean;
 }
 
-export interface CiCancelResponse {
-  task: CiTask;
-  message: string;
-}
-
-/** 提交任务时随包传输的元数据（通过 query string，UTF-8 安全编码）。 */
 export interface CiSubmitMetadata {
   appid: string;
   action: CiAction;
@@ -158,15 +129,3 @@ export interface CiSubmitMetadata {
   desc?: string;
   force?: boolean;
 }
-
-export interface CiTaskQuery {
-  appid?: string;
-  action?: CiAction;
-  status?: CiTaskStatus;
-  limit?: number;
-}
-
-export const CI_KEYS_DIR_NAME = 'keys';
-export const CI_JOBS_DIR_NAME = 'jobs';
-export const CI_DATA_DIR_NAME = 'data';
-export const CI_LOGS_DIR_NAME = 'logs';

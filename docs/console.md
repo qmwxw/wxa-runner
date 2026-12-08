@@ -66,10 +66,9 @@ docker compose -f docker/docker-compose.yml up -d --build
 | `WXA_PROJECT_PROTOCOL` | 有 TLS 时 `https` | 调试会话访问项目用的协议 |
 | `WXA_WECHAT_KEY_DIR` | `<data>/wechat/keys` | 本地模式（`WXA_WECHAT_CI_MODE=local`）的上传私钥目录，按 `<appid>.key` 命名 |
 | `WXA_WECHAT_CI_MODE` | `local` | `local`：NAS 本机 miniprogram-ci；`remote`：打包后交给腾讯云 `wechat-ci-runner` |
-| `WXA_WECHAT_CI_ENABLE` | 空 | 设为 `1` 才允许真实 CI；仍需 `confirm:true` 和独立确认口令 |
+| `WXA_WECHAT_CI_ENABLE` | 空 | 设为 `1` 才允许真实 CI；仍需工作台确认和一次性授权 |
 | `WXA_WECHAT_CI_REMOTE_URL` | 空 | 远程执行器地址，只走 Tailscale，例如 `http://100.97.35.0:8310` |
 | `WXA_WECHAT_CI_REMOTE_TOKEN` | 空 | 与腾讯云 `CI_RUNNER_TOKEN` 一致；不会返回前端/MCP |
-| `WXA_WECHAT_CI_CONFIRM_TOKEN` | 空 | 至少 16 字符的真实操作确认口令，由管理员单独告知授权用户 |
 | `WXA_WECHAT_CI_ALLOWED_APPIDS` | 空 | 真实操作 AppID 白名单，逗号分隔；为空时拒绝真实操作 |
 | `WXA_WECHAT_CI_REMOTE_TIMEOUT_MS` | `10000` | 查询远程执行器状态的超时 |
 | `WXA_CDP_URL` | 空 | 直接指定 CDP 地址；优先于自动解析 |
@@ -117,31 +116,32 @@ curl http://NAS:3300/api/projects/<id>
 | GET | `/api/projects/:id/tests/reports/:reportId` | 完整报告和失败详情 |
 | GET | `/api/projects/:id/tests/reports/:reportId/screenshots/:name` | 报告截图 |
 | GET | `/api/projects/:id/wechat/status` | AppID、私钥指纹、真实 CI 开关、项目合法性 |
+| POST | `/api/projects/:id/wechat/authorize` | 工作台确认后签发一次性任务授权（需 `x-wxa-confirm-flow: admin-ui`） |
 | POST | `/api/projects/:id/wechat/preview` | 生成预览二维码，默认 dry-run |
 | POST | `/api/projects/:id/wechat/upload` | 上传开发版本，默认 dry-run |
-| GET | `/api/projects/:id/wechat/history` | 预览/上传历史；远程模式合并远程任务 |
-| GET | `/api/projects/:id/wechat/tasks` | 远程任务列表 |
+| GET | `/api/projects/:id/wechat/history` | NAS 保存的预览/上传历史 |
+| GET | `/api/projects/:id/wechat/tasks` | 远程任务列表（来自 NAS 历史） |
 | GET | `/api/projects/:id/wechat/tasks/:taskId` | 远程任务进度/结果 |
 | GET | `/api/projects/:id/wechat/tasks/:taskId/qrcode` | 远程预览二维码 PNG |
-| POST | `/api/projects/:id/wechat/tasks/:taskId/cancel` | 取消远程任务 |
 
 ## 微信 CI
 
 支持两种真实执行方式，默认仍是 dry-run：
 
 - `local`：NAS 本机运行官方 `miniprogram-ci`，私钥放在 `WXA_WECHAT_KEY_DIR/<appid>.key`。
-- `remote`：NAS 只负责生成安全上传产物，任务交给腾讯云 `wechat-ci-runner`；私钥只在腾讯云 `/opt/wechat-ci-runner/keys`，NAS 不保存真实私钥。部署见 `packages/ci-runner/README.md`。
+- `remote`：NAS 只负责生成安全上传产物，任务交给腾讯云 `wechat-ci-runner`；私钥只在腾讯云 `/data/wechat-ci-runner/keys`，NAS 不保存真实私钥。远程任务历史、结果和二维码由 NAS 保存；执行器只保留运行期内存任务，重启后不恢复、不重传。部署见 `packages/ci-runner/README.md`。
 
-真实操作门禁（四层，缺一不可）：
+真实操作门禁（缺一不可）：
 
 1. `WXA_WECHAT_CI_ENABLE=1`；
 2. 管理端启用 `WXA_CONSOLE_TOKEN`；
 3. `WXA_WECHAT_CI_ALLOWED_APPIDS` 包含当前 AppID；
-4. 请求带 `confirm:true`，并且 `confirmToken` 与独立配置的 `WXA_WECHAT_CI_CONFIRM_TOKEN` 常量时间比较通过。任意请求只传 `confirm:true` 不会执行上传。
+4. 用户在工作台弹窗中确认；
+5. 请求带 `confirm:true`，并携带 NAS 服务端签发的一次性授权；授权与 AppID/动作/版本/描述完全匹配、2 分钟内有效且只能使用一次。
 
-远程模式下页面会显示执行器连接、版本、队列、磁盘、远程私钥指纹和任务状态；远程不可达只影响真实 CI，不影响预览、项目管理、编译和自动化测试。上传成功只代表「微信开发版本」，不会自动提交审核、正式发布或设置体验版；预览二维码是手机临时预览，不是体验版。AppID 需要配置 IP 白名单并具备上传权限。
+任意 MCP 请求只传 `confirm:true` 没有一次性授权，无法绕过工作台确认。远程模式下页面会显示执行器连接、版本、队列、磁盘、远程私钥指纹和任务状态；远程不可达只影响真实 CI，不影响预览、项目管理、编译和自动化测试。上传成功只代表「微信开发版本」，不会自动提交审核、正式发布或设置体验版；预览二维码是手机临时预览，不是体验版。AppID 需要配置 IP 白名单并具备上传权限。
 
-操作审计写入 `<data>/wechat/audit/audit-YYYY-MM-DD.jsonl`，不记录 Token、确认口令或私钥内容。
+操作审计写入 `<data>/wechat/audit/audit-YYYY-MM-DD.jsonl`，不记录 Token 或私钥内容。
 
 ## 已知限制
 

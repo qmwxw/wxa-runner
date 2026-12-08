@@ -22,7 +22,7 @@ export function createApp({ token, webDir, manager, runner, wechat }: ConsoleApp
 
   app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-wxa-actor, x-wxa-confirm-flow');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
     if (req.method === 'OPTIONS') return res.status(204).end();
     if (!token || req.path === '/health') return next();
@@ -160,10 +160,21 @@ export function createApp({ token, webDir, manager, runner, wechat }: ConsoleApp
     res.json({ task: await wechat.task(req.params.id, req.params.taskId) });
   }));
 
-  app.post('/api/projects/:id/wechat/tasks/:taskId/cancel', asyncHandler(async (req, res) => {
+  app.post('/api/projects/:id/wechat/authorize', (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
-    res.json(await wechat.cancelTask(req.params.id, req.params.taskId, { actor: requestActor(req), ip: req.ip }));
-  }));
+    if (String(req.headers['x-wxa-confirm-flow'] || '') !== 'admin-ui') {
+      throw httpError(403, '一次性任务授权只能由 NAS 工作台确认流程签发');
+    }
+    const input = req.body || {};
+    if (input.action !== 'preview' && input.action !== 'upload') throw httpError(400, 'action 必须是 preview 或 upload');
+    res.json({
+      authorization: wechat.createAuthorization(req.params.id, {
+        action: input.action,
+        version: typeof input.version === 'string' ? input.version : undefined,
+        desc: typeof input.desc === 'string' ? input.desc : undefined
+      }, { actor: requestActor(req), ip: req.ip })
+    });
+  });
 
   app.post('/api/projects/:id/wechat/preview', asyncHandler(async (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
@@ -172,7 +183,7 @@ export function createApp({ token, webDir, manager, runner, wechat }: ConsoleApp
       version: req.body?.version,
       real: req.body?.real,
       confirm: req.body?.confirm,
-      confirmToken: typeof req.body?.confirmToken === 'string' ? req.body.confirmToken : undefined,
+      authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : undefined,
       actor: requestActor(req),
       ip: req.ip
     }));
@@ -185,7 +196,7 @@ export function createApp({ token, webDir, manager, runner, wechat }: ConsoleApp
       desc: String(req.body?.desc || ''),
       real: req.body?.real,
       confirm: req.body?.confirm,
-      confirmToken: typeof req.body?.confirmToken === 'string' ? req.body.confirmToken : undefined,
+      authorizationId: typeof req.body?.authorizationId === 'string' ? req.body.authorizationId : undefined,
       actor: requestActor(req),
       ip: req.ip
     }));

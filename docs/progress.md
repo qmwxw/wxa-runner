@@ -25,7 +25,7 @@ description: wxa-runner 恢复与三阶段开发的进度、架构、测试结�
 - `miniprogram-devops` MCP：27 个工具，覆盖项目、页面、截图、console/network、Mock、回归测试、微信 CI。
 - 注册到 Claude、Claude-ali、Claude-olmx、Claude-codeg、Codex、Qoder、Qoder CN 的用户配置；Skill 软链接到各 skills 目录。
 - 固定回归场景 `tests/regression/paidadada.json`，17 步；报告和截图保存在 `/data/reports`。
-- 微信官方 CI：`miniprogram-ci` 预览二维码、上传开发版本、进度、历史、合法性检查；默认 dry-run，真实调用需要开关、私钥和 `confirm:true`。
+- 微信官方 CI：`miniprogram-ci` 预览二维码、上传开发版本、进度、历史、合法性检查；默认 dry-run，真实调用需要开关、私钥和管理员工作台一次性授权。
 - 可选 HTTPS：配置证书后后台和项目都走 HTTPS，为受信任证书下的 Service Worker 提供安全上下文。
 
 ## 架构

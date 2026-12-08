@@ -11,7 +11,6 @@ export interface CiExecutionRequest {
   privateKeyPath: string;
   qrcodePath: string;
   onProgress: (percent: number, message: string) => void;
-  isCancelRequested: () => boolean;
 }
 
 export interface CiExecutor {

@@ -14,11 +14,11 @@ import {
   sanitizeActor,
   sanitizeDesc,
   sanitizeVersion,
-  secureEquals,
+  type CiTask,
+  type CiTaskStatus,
   type CiKeyStatus,
   type CiQueueStatus,
-  type CiDiskStatus,
-  type CiTask
+  type CiDiskStatus
 } from '@open-wxa/wxa-ci-runner';
 import type { ProjectManager } from '../projects/ProjectManager';
 import { now } from '../shared/types';
@@ -29,7 +29,8 @@ export interface WechatPreviewOptions {
   /** true 且 WXA_WECHAT_CI_ENABLE=1 时才走真实微信 CI；默认 dry-run */
   real?: boolean;
   confirm?: boolean;
-  confirmToken?: string;
+  /** 工作台确认后由 NAS 服务端签发的一次性授权 */
+  authorizationId?: string;
   actor?: string | null;
   ip?: string;
 }
@@ -39,9 +40,25 @@ export interface WechatUploadOptions {
   desc: string;
   real?: boolean;
   confirm?: boolean;
-  confirmToken?: string;
+  authorizationId?: string;
   actor?: string | null;
   ip?: string;
+}
+
+export interface WechatAuthorizationInput {
+  action: 'preview' | 'upload';
+  version?: string;
+  desc?: string;
+}
+
+export interface WechatAuthorization {
+  id: string;
+  projectId: string;
+  appid: string;
+  action: 'preview' | 'upload';
+  version?: string;
+  desc?: string;
+  expiresAt: string;
 }
 
 export interface WechatHistoryItem {
@@ -50,15 +67,18 @@ export interface WechatHistoryItem {
   projectId: string;
   action: 'preview' | 'upload';
   mode: 'dry-run' | 'real' | 'remote';
-  status?: string;
+  status?: CiTaskStatus;
   taskId?: string;
   ok: boolean;
   version?: string;
   desc?: string;
   at: string;
+  updatedAt?: string;
   size?: number;
   error?: string;
   qrcode?: boolean;
+  percent?: number;
+  message?: string;
   source?: 'local' | 'remote';
 }
 
@@ -81,8 +101,7 @@ export interface WechatStatus {
   mode: 'dry-run' | 'local' | 'remote';
   configuredMode: 'local' | 'remote';
   uploadEnabled: boolean;
-  confirmRequired: boolean;
-  confirmConfigured: boolean;
+  authorizationRequired: boolean;
   appidAllowed: boolean;
   keyConfigured: boolean;
   keyFingerprint: string | null;
@@ -94,23 +113,33 @@ export interface WechatStatus {
 export interface WechatCiOptions {
   env?: NodeJS.ProcessEnv;
   remoteClient?: RemoteCiClient;
+  authorizationTtlMs?: number;
 }
 
-interface RealRequestContext {
+interface PendingAuthorization extends WechatAuthorization {
+  used: boolean;
+}
+
+interface RealRequest {
   action: 'preview' | 'upload';
+  version?: string;
+  desc?: string;
   confirm?: boolean;
-  confirmToken?: string;
+  authorizationId?: string;
   actor?: string | null;
   ip?: string;
 }
 
+const DEFAULT_AUTHORIZATION_TTL_MS = 2 * 60_000;
+
 /**
  * 微信官方 CI 封装：只使用官方 miniprogram-ci，不自行实现上传协议。
  *
- * - local：腾讯执行器就是当前 NAS 进程，沿用原来的本地 miniprogram-ci。
- * - remote：NAS 只负责打包和发起任务，私钥与真实调用都在腾讯云 `wechat-ci-runner`。
+ * - local：NAS 进程直接运行 miniprogram-ci。
+ * - remote：NAS 打包后交给腾讯云 `wechat-ci-runner`，私钥只在腾讯云。
  * - dry-run：默认模式，只生成流程演示二维码，不访问微信服务器。
  *
+ * 远程任务历史、结果和二维码统一保存在 NAS；腾讯云只保留运行期内存任务。
  * 私钥路径/内容不会进入日志、审计、前端响应或 MCP 结果；只返回指纹。
  */
 export class WechatCi {
@@ -119,7 +148,10 @@ export class WechatCi {
   private readonly historyFile: string;
   private readonly auditDir: string;
   private readonly packageRoot: string;
+  private readonly qrcodeDir: string;
   private readonly injectedRemote?: RemoteCiClient;
+  private readonly authorizationTtlMs: number;
+  private readonly authorizations = new Map<string, PendingAuthorization>();
   private readonly progress = new Map<string, { action: string; message: string; percent: number; at: string; taskId?: string; status?: string }>();
 
   constructor(
@@ -129,11 +161,13 @@ export class WechatCi {
   ) {
     this.env = options.env || process.env;
     this.injectedRemote = options.remoteClient;
+    this.authorizationTtlMs = options.authorizationTtlMs || DEFAULT_AUTHORIZATION_TTL_MS;
     this.keyDir = path.resolve(this.env.WXA_WECHAT_KEY_DIR || path.join(dataDir, 'wechat', 'keys'));
     this.historyFile = path.join(dataDir, 'wechat', 'history.json');
     this.auditDir = path.join(dataDir, 'wechat', 'audit');
     this.packageRoot = path.join(dataDir, 'wechat', 'packages');
-    for (const dir of [this.keyDir, path.dirname(this.historyFile), this.auditDir, this.packageRoot]) {
+    this.qrcodeDir = path.join(dataDir, 'wechat', 'qrcodes');
+    for (const dir of [this.keyDir, path.dirname(this.historyFile), this.auditDir, this.packageRoot, this.qrcodeDir]) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     }
   }
@@ -160,10 +194,6 @@ export class WechatCi {
   private isAppidAllowed(appid: string): boolean {
     if (!isValidAppId(appid)) return false;
     return this.allowedAppids().includes(appid.toLowerCase());
-  }
-
-  private confirmConfigured(): boolean {
-    return String(this.env.WXA_WECHAT_CI_CONFIRM_TOKEN || '').length >= 16;
   }
 
   async status(projectId: string): Promise<WechatStatus> {
@@ -220,8 +250,7 @@ export class WechatCi {
       mode,
       configuredMode,
       uploadEnabled: this.enabled() && (configuredMode === 'local' || remote?.uploadEnabled === true),
-      confirmRequired: true,
-      confirmConfigured: this.confirmConfigured(),
+      authorizationRequired: true,
       appidAllowed: this.isAppidAllowed(appid),
       keyConfigured,
       keyFingerprint,
@@ -229,6 +258,42 @@ export class WechatCi {
       projectError,
       ...(remote ? { remote } : {})
     };
+  }
+
+  /** 工作台用户确认后签发一次性授权；普通 MCP 工具不暴露这个入口。 */
+  createAuthorization(
+    projectId: string,
+    input: WechatAuthorizationInput,
+    context: { actor?: string | null; ip?: string } = {}
+  ): WechatAuthorization {
+    const project = this.validateProject(projectId);
+    this.assertStaticRealGates(project.appid);
+    if (input.action !== 'preview' && input.action !== 'upload') throw new Error('授权 action 必须是 preview 或 upload');
+    const version = input.version ? sanitizeVersion(input.version) : undefined;
+    const desc = input.desc ? sanitizeDesc(input.desc) : undefined;
+    if (input.action === 'upload' && (!version || !desc)) throw new Error('上传开发版本需要 version 和 desc');
+    this.sweepAuthorizations();
+    const authorization: PendingAuthorization = {
+      id: crypto.randomBytes(18).toString('base64url'),
+      projectId,
+      appid: project.appid,
+      action: input.action,
+      version,
+      desc,
+      expiresAt: new Date(Date.now() + this.authorizationTtlMs).toISOString(),
+      used: false
+    };
+    this.authorizations.set(authorization.id, authorization);
+    this.audit({
+      action: `authorize:${input.action}`,
+      appid: project.appid,
+      projectId,
+      ip: context.ip,
+      actor: sanitizeActor(context.actor),
+      ok: true,
+      message: '工作台确认后签发一次性任务授权'
+    });
+    return this.publicAuthorization(authorization);
   }
 
   async preview(projectId: string, options: WechatPreviewOptions = {}): Promise<Record<string, unknown>> {
@@ -248,23 +313,17 @@ export class WechatCi {
         mode: 'dry-run',
         appid: project.appid,
         qrcodeDataUrl: dataUrl,
-        message: 'dry-run：未调用微信服务器；确认凭据和版本后传 real:true、confirm:true 和确认口令',
+        message: 'dry-run：未调用微信服务器',
         history: record
       };
     }
 
-    this.assertRealAllowed(project.appid, { action: 'preview', ...options });
     const desc = options.desc ? sanitizeDesc(options.desc) : undefined;
     const version = options.version ? sanitizeVersion(options.version) : undefined;
+    this.assertRealAllowed(project.appid, { ...options, action: 'preview', version, desc });
     const actor = sanitizeActor(options.actor);
     if (this.activeMode() === 'remote') {
-      return this.remoteSubmit(project, {
-        action: 'preview',
-        version,
-        desc,
-        actor,
-        ip: options.ip
-      });
+      return this.remoteSubmit(project, { action: 'preview', version, desc, actor, ip: options.ip });
     }
     return this.localPreview(project, { desc, version, actor, ip: options.ip });
   }
@@ -285,12 +344,12 @@ export class WechatCi {
         appid: project.appid,
         version,
         desc,
-        message: 'dry-run：未上传。真实上传需要 WXA_WECHAT_CI_ENABLE=1、AppID 白名单、确认口令、私钥和 confirm:true；不会自动提交审核或发布',
+        message: 'dry-run：未上传。真实上传需要工作台确认并签发一次性授权、AppID 白名单和私钥；不会自动提交审核或发布',
         history: record
       };
     }
 
-    this.assertRealAllowed(project.appid, { action: 'upload', ...options });
+    this.assertRealAllowed(project.appid, { ...options, action: 'upload', version, desc });
     const actor = sanitizeActor(options.actor);
     if (this.activeMode() === 'remote') {
       return this.remoteSubmit(project, { action: 'upload', version, desc, actor, ip: options.ip });
@@ -301,39 +360,37 @@ export class WechatCi {
   async history(projectId: string): Promise<WechatHistoryItem[]> {
     const project = this.manager.get(projectId);
     if (!project) throw new Error(`项目不存在：${projectId}`);
-    const local = this.readHistory().filter(item => item.appid === project.appid);
-    if (this.configuredMode() !== 'remote') return local.slice(0, 50);
-    try {
-      const tasks = await this.remote().listTasks({ appid: project.appid, limit: 50 });
-      const remote = tasks.map(task => this.toHistoryItem(projectId, task));
-      return [...remote, ...local]
-        .sort((a, b) => String(b.at).localeCompare(String(a.at)))
-        .slice(0, 50);
-    } catch {
-      return local.slice(0, 50);
+    const records = this.readHistory().filter(item => item.appid === project.appid);
+    if (this.configuredMode() === 'remote') {
+      for (const item of records.filter(entry => entry.source === 'remote' && entry.status && !isTerminalStatus(entry.status)).slice(0, 10)) {
+        await this.refreshRemoteRecord(item);
+      }
     }
+    return this.readHistory()
+      .filter(item => item.appid === project.appid)
+      .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+      .slice(0, 50);
   }
 
   async progress_(projectId: string): Promise<Record<string, unknown> | null> {
     const project = this.manager.get(projectId);
     if (!project) throw new Error(`项目不存在：${projectId}`);
     if (this.configuredMode() === 'remote') {
-      try {
-        const tasks = await this.remote().listTasks({ appid: project.appid, limit: 20 });
-        const active = tasks.find(task => !isTerminalStatus(task.status)) || tasks[0];
-        if (active) {
-          return {
-            action: active.action,
-            message: active.progress.message,
-            percent: active.progress.percent,
-            at: active.progress.at,
-            taskId: active.id,
-            status: active.status,
-            error: active.error?.message || null
-          };
-        }
-      } catch {
-        // 远程不可达时退回本地进度，页面仍可显示连接错误
+      const active = this.readHistory().find(item =>
+        item.appid === project.appid && item.source === 'remote' && item.status && !isTerminalStatus(item.status)
+      );
+      if (active?.taskId) {
+        await this.refreshRemoteRecord(active);
+        const current = this.findRecord(project.appid, active.taskId) || active;
+        return {
+          action: current.action,
+          message: current.message || current.error || current.status,
+          percent: current.percent || 0,
+          at: current.updatedAt || current.at,
+          taskId: current.taskId,
+          status: current.status,
+          error: current.error || null
+        };
       }
     }
     return this.progress.get(projectId) || null;
@@ -342,40 +399,43 @@ export class WechatCi {
   async tasks(projectId: string, limit = 50): Promise<CiTask[]> {
     const project = this.manager.get(projectId);
     if (!project) throw new Error(`项目不存在：${projectId}`);
-    if (this.configuredMode() !== 'remote') return [];
-    return this.remote().listTasks({ appid: project.appid, limit });
+    if (this.configuredMode() === 'remote') {
+      const active = this.readHistory().filter(item =>
+        item.appid === project.appid && item.source === 'remote' && item.status && !isTerminalStatus(item.status)
+      );
+      for (const item of active.slice(0, 10)) await this.refreshRemoteRecord(item);
+    }
+    return this.readHistory()
+      .filter(item => item.appid === project.appid && item.source === 'remote' && item.taskId)
+      .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+      .slice(0, limit)
+      .map(item => this.toCiTask(item));
   }
 
   async task(projectId: string, taskId: string): Promise<CiTask> {
     const project = this.manager.get(projectId);
     if (!project) throw new Error(`项目不存在：${projectId}`);
     if (this.configuredMode() !== 'remote') throw new Error('当前不是远程 CI 模式，没有远程任务');
-    const task = await this.remote().getTask(taskId);
-    if (task.appid.toLowerCase() !== project.appid.toLowerCase()) {
-      throw new Error(`任务 ${taskId} 不属于当前项目 AppID`);
-    }
-    return task;
+    let record = this.findRecord(project.appid, taskId);
+    if (!record) throw new Error(`任务不存在：${taskId}`);
+    if (record.status && !isTerminalStatus(record.status)) record = await this.refreshRemoteRecord(record);
+    return this.toCiTask(record);
   }
 
   async taskQrcode(projectId: string, taskId: string): Promise<Buffer> {
-    await this.task(projectId, taskId);
-    return this.remote().qrcode(taskId);
-  }
-
-  async cancelTask(projectId: string, taskId: string, context: { actor?: string | null; ip?: string } = {}): Promise<Record<string, unknown>> {
-    const task = await this.task(projectId, taskId);
-    const result = await this.remote().cancelTask(taskId);
-    this.audit({
-      action: `cancel:${task.action}`,
-      appid: task.appid,
-      projectId,
-      taskId,
-      ip: context.ip,
-      actor: sanitizeActor(context.actor),
-      ok: true,
-      message: result.message
-    });
-    return result as unknown as Record<string, unknown>;
+    const project = this.manager.get(projectId);
+    if (!project) throw new Error(`项目不存在：${projectId}`);
+    let record = this.findRecord(project.appid, taskId);
+    if (!record) throw new Error(`任务不存在：${taskId}`);
+    const localFile = path.join(this.qrcodeDir, `${taskId}.png`);
+    if (fs.existsSync(localFile)) return fs.readFileSync(localFile);
+    if (record.status && !isTerminalStatus(record.status)) record = await this.refreshRemoteRecord(record);
+    if (fs.existsSync(localFile)) return fs.readFileSync(localFile);
+    if (record.status !== 'success' || record.action !== 'preview') throw new Error('该任务没有可用的预览二维码');
+    const image = await this.remote().qrcode(taskId);
+    fs.writeFileSync(localFile, image, { mode: 0o600 });
+    this.updateRecord(project.appid, taskId, { qrcode: true, updatedAt: now() });
+    return image;
   }
 
   private async localPreview(
@@ -497,8 +557,7 @@ export class WechatCi {
         limits: this.archiveLimits()
       });
       this.setProgress(project.id, options.action, '正在上传到远程执行器', 10);
-      const client = this.remote();
-      const submitted = await client.submitTask({
+      const submitted = await this.remote().submitTask({
         appid: project.appid,
         action: options.action,
         version: options.version,
@@ -509,6 +568,7 @@ export class WechatCi {
         files: built.files,
         actor: options.actor || undefined
       });
+      const record = this.upsertRemoteRecord(project.id, submitted.task);
       this.setProgress(project.id, options.action, submitted.deduplicated ? '远程已有相同任务' : '远程任务已进入队列', 12, submitted.task.id, submitted.task.status);
       this.audit({
         action: options.action,
@@ -518,7 +578,7 @@ export class WechatCi {
         ip: options.ip,
         actor: options.actor,
         ok: true,
-        message: submitted.deduplicated ? '命中远程幂等/重复防护' : '已提交远程执行器'
+        message: submitted.deduplicated ? '命中远程相同任务防护' : '已提交远程执行器'
       });
       const qrcodeUrl = options.action === 'preview' ? `/api/projects/${project.id}/wechat/tasks/${submitted.task.id}/qrcode` : undefined;
       return {
@@ -536,8 +596,9 @@ export class WechatCi {
         deduplicated: submitted.deduplicated,
         qrcodeUrl,
         warnings: built.warnings,
+        history: record,
         message: options.action === 'preview'
-          ? '已提交远程执行器生成预览二维码；二维码生成后通过任务二维码接口获取，不会访问未授权的微信内部接口'
+          ? '已提交远程执行器生成预览二维码；二维码生成后通过任务二维码接口获取'
           : '已提交远程执行器上传微信开发版本；任务成功后也只代表开发版本，不等于体验版或正式发布'
       };
     } catch (error) {
@@ -558,24 +619,46 @@ export class WechatCi {
     }
   }
 
-  private toHistoryItem(projectId: string, task: CiTask): WechatHistoryItem {
-    return {
-      id: task.id,
-      taskId: task.id,
-      appid: task.appid,
-      projectId,
-      action: task.action,
-      mode: 'remote',
-      status: task.status,
-      ok: task.status === 'success',
-      version: task.version,
-      desc: task.desc,
-      at: task.finishedAt || task.startedAt || task.createdAt,
-      size: task.result?.size || task.package?.bytes,
-      error: task.error?.message,
-      qrcode: Boolean(task.result?.qrcode),
-      source: 'remote'
-    };
+  private async refreshRemoteRecord(record: WechatHistoryItem): Promise<WechatHistoryItem> {
+    if (!record.taskId || record.source !== 'remote' || (record.status && isTerminalStatus(record.status))) return record;
+    try {
+      const task = await this.remote().getTask(record.taskId);
+      let qrcode = record.qrcode;
+      if (task.status === 'success' && task.action === 'preview' && task.result?.qrcode && !qrcode) {
+        try {
+          const image = await this.remote().qrcode(task.id);
+          fs.writeFileSync(path.join(this.qrcodeDir, `${task.id}.png`), image, { mode: 0o600 });
+          qrcode = true;
+        } catch {
+          // 二维码可能短暂不可用；保留任务成功状态，下次刷新再取
+        }
+      }
+      return this.updateRecord(record.appid, record.taskId, {
+        status: task.status,
+        ok: task.status === 'success',
+        size: task.result?.size || task.package?.bytes || record.size,
+        error: task.error?.message,
+        qrcode,
+        percent: task.progress.percent,
+        message: task.progress.message,
+        updatedAt: task.finishedAt || task.startedAt || task.updatedAt || now()
+      });
+    } catch (error) {
+      const remoteError = error instanceof RemoteCiError ? error : null;
+      if (remoteError && (remoteError.status === 404 || remoteError.code === 'E_TASK_NOT_FOUND')) {
+        return this.updateRecord(record.appid, record.taskId, {
+          status: 'interrupted',
+          ok: false,
+          error: '远程执行器已重启或任务不存在，结果未知；不会自动重试上传，请重新发起',
+          message: '远程任务中断或结果未知',
+          updatedAt: now()
+        });
+      }
+      return this.updateRecord(record.appid, record.taskId, {
+        error: `远程状态查询失败：${this.publicError(error)}`,
+        updatedAt: now()
+      });
+    }
   }
 
   private remote(): RemoteCiClient {
@@ -622,36 +705,69 @@ export class WechatCi {
     });
   }
 
-  /**
-   * 真实操作的四层门禁：总开关 + 管理端认证 + AppID 白名单 + 独立确认口令。
-   * 只有 confirmToken 被单独配置且以常量时间比较通过才执行，任意请求传 confirm:true 远远不够。
-   */
-  private assertRealAllowed(appid: string, context: RealRequestContext): void {
+  /** 真实操作的静态门禁：总开关 + 管理端认证 + AppID 白名单 + 远程配置。 */
+  private assertStaticRealGates(appid: string): void {
     if (!this.enabled()) {
-      throw new Error('真实微信 CI 未启用：设置 WXA_WECHAT_CI_ENABLE=1 后再调用，并确认私钥和 AppID 白名单');
+      throw new Error('真实微信 CI 未启用：设置 WXA_WECHAT_CI_ENABLE=1 后再调用');
     }
     if (!this.env.WXA_CONSOLE_TOKEN) {
       throw new Error('管理 API 未启用认证（WXA_CONSOLE_TOKEN 为空），拒绝执行真实上传/预览');
     }
     const allowed = this.allowedAppids();
-    if (!allowed.length) {
-      throw new Error('未配置 WXA_WECHAT_CI_ALLOWED_APPIDS；真实操作必须显式限制 AppID');
-    }
-    if (!allowed.includes(appid.toLowerCase())) {
-      throw new Error(`AppID 不在真实操作白名单：${appid}`);
-    }
-    const expected = String(this.env.WXA_WECHAT_CI_CONFIRM_TOKEN || '');
-    if (expected.length < 16) {
-      throw new Error('未配置安全的 WXA_WECHAT_CI_CONFIRM_TOKEN（至少 16 个字符），拒绝真实操作');
-    }
-    if (context.confirm !== true) throw new Error('真实操作需要显式 confirm:true');
-    if (!context.confirmToken || !secureEquals(expected, context.confirmToken)) {
-      throw new Error('真实操作确认口令不正确');
-    }
+    if (!allowed.length) throw new Error('未配置 WXA_WECHAT_CI_ALLOWED_APPIDS；真实操作必须显式限制 AppID');
+    if (!allowed.includes(appid.toLowerCase())) throw new Error(`AppID 不在真实操作白名单：${appid}`);
     if (this.configuredMode() === 'remote') {
       if (!String(this.env.WXA_WECHAT_CI_REMOTE_URL || '').trim()) throw new Error('远程 CI 未配置 WXA_WECHAT_CI_REMOTE_URL');
       if (!String(this.env.WXA_WECHAT_CI_REMOTE_TOKEN || '').trim()) throw new Error('远程 CI 未配置 WXA_WECHAT_CI_REMOTE_TOKEN');
     }
+  }
+
+  /**
+   * 真实操作需要管理员在 NAS 工作台确认后签发的一次性授权。
+   * 任意 MCP 请求没有工作台签发的一次性授权，无法绕过确认流程。
+   */
+  private assertRealAllowed(appid: string, context: RealRequest): void {
+    this.assertStaticRealGates(appid);
+    if (context.confirm !== true) throw new Error('真实操作需要管理员在工作台确认');
+    this.consumeAuthorization(appid, context);
+  }
+
+  private consumeAuthorization(appid: string, context: RealRequest): void {
+    const id = String(context.authorizationId || '').trim();
+    if (!id) throw new Error('缺少一次性任务授权；请在工作台确认后重试');
+    const authorization = this.authorizations.get(id);
+    if (!authorization || authorization.used || Date.parse(authorization.expiresAt) <= Date.now()) {
+      throw new Error('一次性任务授权无效或已过期；请在工作台重新确认');
+    }
+    if (
+      authorization.appid.toLowerCase() !== appid.toLowerCase() ||
+      authorization.action !== context.action ||
+      (authorization.version || '') !== (context.version || '') ||
+      (authorization.desc || '') !== (context.desc || '')
+    ) {
+      throw new Error('一次性任务授权与本次操作不匹配；请在工作台重新确认');
+    }
+    authorization.used = true;
+    this.authorizations.delete(id);
+  }
+
+  private sweepAuthorizations(): void {
+    const nowMs = Date.now();
+    for (const [id, authorization] of this.authorizations) {
+      if (authorization.used || Date.parse(authorization.expiresAt) <= nowMs) this.authorizations.delete(id);
+    }
+  }
+
+  private publicAuthorization(authorization: PendingAuthorization): WechatAuthorization {
+    return {
+      id: authorization.id,
+      projectId: authorization.projectId,
+      appid: authorization.appid,
+      action: authorization.action,
+      version: authorization.version,
+      desc: authorization.desc,
+      expiresAt: authorization.expiresAt
+    };
   }
 
   private localKeyStatus(appid: string): { configured: boolean; fingerprint: string | null } {
@@ -705,16 +821,12 @@ export class WechatCi {
     };
   }
 
-  /** 错误信息不泄露私钥路径、远程 Token、确认口令或管理 Token。 */
+  /** 错误信息不泄露私钥路径、远程 Token 或管理 Token。 */
   private publicError(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error);
     return redactText(
       message,
-      [
-        String(this.env.WXA_WECHAT_CI_CONFIRM_TOKEN || ''),
-        String(this.env.WXA_WECHAT_CI_REMOTE_TOKEN || ''),
-        String(this.env.WXA_CONSOLE_TOKEN || '')
-      ],
+      [String(this.env.WXA_WECHAT_CI_REMOTE_TOKEN || ''), String(this.env.WXA_CONSOLE_TOKEN || '')],
       [this.keyDir]
     );
   }
@@ -754,18 +866,98 @@ export class WechatCi {
 
   private record(item: Omit<WechatHistoryItem, 'id' | 'at'>): WechatHistoryItem {
     const history = this.readHistory();
-    const record: WechatHistoryItem = { ...item, id: crypto.randomBytes(6).toString('hex'), at: now() };
+    const record: WechatHistoryItem = { ...item, id: crypto.randomBytes(6).toString('hex'), at: item.updatedAt || now() };
     history.unshift(record);
-    fs.writeFileSync(this.historyFile, JSON.stringify(history.slice(0, 200), null, 2), { mode: 0o600 });
+    this.writeHistory(history.slice(0, 200));
     return record;
+  }
+
+  private upsertRemoteRecord(projectId: string, task: CiTask): WechatHistoryItem {
+    const history = this.readHistory();
+    const existing = history.find(item => item.taskId === task.id);
+    const record: WechatHistoryItem = {
+      id: task.id,
+      appid: task.appid,
+      projectId,
+      action: task.action,
+      mode: 'remote',
+      status: task.status,
+      taskId: task.id,
+      ok: task.status === 'success',
+      version: task.version,
+      desc: task.desc,
+      at: existing?.at || task.createdAt || now(),
+      updatedAt: task.updatedAt || now(),
+      size: task.result?.size || task.package?.bytes,
+      error: task.error?.message,
+      qrcode: Boolean(task.result?.qrcode) || Boolean(existing?.qrcode),
+      percent: task.progress.percent,
+      message: task.progress.message,
+      source: 'remote'
+    };
+    if (existing) Object.assign(existing, record);
+    else history.unshift(record);
+    this.writeHistory(history.slice(0, 200));
+    return record;
+  }
+
+  private updateRecord(appid: string, taskId: string, patch: Partial<WechatHistoryItem>): WechatHistoryItem {
+    const history = this.readHistory();
+    const index = history.findIndex(item => item.taskId === taskId && item.appid === appid);
+    if (index < 0) throw new Error(`历史记录不存在：${taskId}`);
+    history[index] = { ...history[index], ...patch };
+    this.writeHistory(history);
+    return history[index];
+  }
+
+  private findRecord(appid: string, taskId: string): WechatHistoryItem | undefined {
+    return this.readHistory().find(item => item.appid === appid && item.taskId === taskId);
+  }
+
+  private toCiTask(record: WechatHistoryItem): CiTask {
+    const status = record.status || (record.ok ? 'success' : 'failed');
+    const at = record.at;
+    const updatedAt = record.updatedAt || at;
+    return {
+      id: record.taskId || record.id,
+      appid: record.appid,
+      action: record.action,
+      status,
+      version: record.version,
+      desc: record.desc,
+      createdAt: at,
+      updatedAt,
+      startedAt: status === 'running' ? at : undefined,
+      finishedAt: isTerminalStatus(status) ? updatedAt : undefined,
+      progress: {
+        percent: record.percent ?? (status === 'success' ? 100 : 0),
+        message: record.message || record.error || status,
+        at: updatedAt
+      },
+      error: record.error ? { code: 'E_REMOTE_TASK', message: record.error } : null,
+      result: status === 'success'
+        ? {
+            qrcode: Boolean(record.qrcode),
+            size: record.size,
+            message: record.action === 'preview' ? '预览二维码已生成' : '已上传为微信开发版本'
+          }
+        : null,
+      package: null,
+      runnerVersion: 'nas'
+    };
   }
 
   private readHistory(): WechatHistoryItem[] {
     try {
-      return JSON.parse(fs.readFileSync(this.historyFile, 'utf8')) as WechatHistoryItem[];
+      const parsed = JSON.parse(fs.readFileSync(this.historyFile, 'utf8'));
+      return Array.isArray(parsed) ? parsed as WechatHistoryItem[] : [];
     } catch {
       return [];
     }
+  }
+
+  private writeHistory(history: WechatHistoryItem[]): void {
+    fs.writeFileSync(this.historyFile, JSON.stringify(history.slice(0, 200), null, 2), { mode: 0o600 });
   }
 }
 

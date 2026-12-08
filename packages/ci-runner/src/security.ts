@@ -58,7 +58,7 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
 
 /**
  * 日志/错误/任务记录统一脱敏。除了固定模式，调用方再传入运行期密钥
- * （CI_RUNNER_TOKEN、确认口令）和私钥目录，避免任何形式的泄露。
+ * （CI_RUNNER_TOKEN、一次性授权）和私钥目录，避免任何形式的泄露。
  */
 export function redactText(input: unknown, secrets: Array<string | undefined | null> = [], keyDirs: string[] = []): string {
   let text = typeof input === 'string' ? input : String(input);

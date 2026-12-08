@@ -4,15 +4,12 @@ import https from 'https';
 import { URL } from 'url';
 import {
   CI_API_PREFIX,
-  CI_IDEMPOTENCY_HEADER,
   CI_OPERATOR_HEADER,
   CI_SHA256_HEADER,
   type CiAction,
-  type CiCancelResponse,
   type CiHealthResponse,
   type CiRunnerStatus,
-  type CiTask,
-  type CiTaskListResponse
+  type CiTask
 } from './protocol';
 
 export interface RemoteCiClientOptions {
@@ -30,7 +27,6 @@ export interface RemoteSubmitInput {
   sha256: string;
   bytes: number;
   files?: number;
-  idempotencyKey?: string;
   actor?: string;
   force?: boolean;
 }
@@ -81,16 +77,6 @@ export class RemoteCiClient {
     return response.task;
   }
 
-  async listTasks(query: { appid?: string; action?: CiAction; status?: string; limit?: number } = {}): Promise<CiTask[]> {
-    const params = new URLSearchParams();
-    if (query.appid) params.set('appid', query.appid);
-    if (query.action) params.set('action', query.action);
-    if (query.status) params.set('status', query.status);
-    if (query.limit) params.set('limit', String(query.limit));
-    const response = await this.requestJson<CiTaskListResponse>('GET', `${CI_API_PREFIX}/tasks${params.size ? `?${params.toString()}` : ''}`);
-    return response.tasks;
-  }
-
   async submitTask(input: RemoteSubmitInput): Promise<{ task: CiTask; deduplicated: boolean }> {
     const params = new URLSearchParams({ appid: input.appid, action: input.action });
     if (input.version) params.set('version', input.version);
@@ -102,7 +88,6 @@ export class RemoteCiClient {
       [CI_SHA256_HEADER]: input.sha256
     };
     if (input.files) headers['x-package-files'] = String(input.files);
-    if (input.idempotencyKey) headers[CI_IDEMPOTENCY_HEADER] = input.idempotencyKey;
     if (input.actor) headers[CI_OPERATOR_HEADER] = input.actor;
     const response = await this.requestJson<{ task: CiTask; deduplicated?: boolean }>(
       'POST',
@@ -110,10 +95,6 @@ export class RemoteCiClient {
       { headers, streamFile: input.packagePath, timeoutMs: Math.max(this.timeoutMs, 300_000) }
     );
     return { task: response.task, deduplicated: Boolean(response.deduplicated) };
-  }
-
-  async cancelTask(id: string): Promise<CiCancelResponse> {
-    return this.requestJson<CiCancelResponse>('POST', `${CI_API_PREFIX}/tasks/${encodeURIComponent(id)}/cancel`);
   }
 
   async qrcode(id: string): Promise<Buffer> {
@@ -130,7 +111,7 @@ export class RemoteCiClient {
     const deadline = Date.now() + (options.timeoutMs || 15 * 60_000);
     let task = submitted.task;
     options.onProgress?.(task);
-    while (task.status === 'pending' || task.status === 'preparing' || task.status === 'running') {
+    while (task.status === 'pending' || task.status === 'running') {
       if (Date.now() >= deadline) {
         throw new RemoteCiError('E_CI_TIMEOUT', `等待远程任务 ${task.id} 超时；任务可能仍在执行`, 504, { taskId: task.id, task });
       }
