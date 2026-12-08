@@ -16,7 +16,7 @@ import { DevServer } from '@open-wxa/wxa-runner-core';
 import { withEagerSourcePositions } from './launchOptions';
 import { miniProgramMatchers } from './matchers';
 import { createMiniProgram, MiniProgram } from './miniProgram';
-import { devServerOptions, WxaServerOptions } from './server';
+import { devServerOptions, fixtureBaseUrl, WxaServerOptions } from './server';
 
 export type { MiniProgram, MockHandler, RouteHandler } from './miniProgram';
 export type { MiniProgramRequest } from './request';
@@ -63,7 +63,22 @@ export interface WxaWorkerFixtures {
 
 const ERRORS_HINT = '小程序有运行时错误，或调用了未实现的 wx API（用到的请 mock）。有意触发错误的用例可以 test.use({ wxaCheckErrors: false })';
 
-export const test = base.extend<
+/**
+ * 容器里没有本机 Chrome 时，用 WXA_CDP_URL 连接已有的浏览器（如 browser-hub），
+ * 替换 Playwright 内置的 browser fixture；普通本地运行不受影响。
+ */
+const cdpUrl = process.env.WXA_CDP_URL || '';
+const baseWithBrowser = cdpUrl
+  ? base.extend({
+      browser: [async ({ playwright }, use) => {
+        const browser = await playwright.chromium.connectOverCDP(cdpUrl);
+        await use(browser);
+        await browser.close();
+      }, { scope: 'worker', timeout: 0 }]
+    })
+  : base;
+
+export const test = baseWithBrowser.extend<
   WxaFixtures & Pick<WxaOptions, 'wxaCheckErrors' | 'wxaWebView' | 'wxaWebViewUserAgent'>,
   WxaWorkerFixtures & Pick<WxaOptions, 'wxaProject' | 'wxaServerOptions'>
 >({
@@ -112,7 +127,7 @@ export const test = base.extend<
       }
     }
     const session = await createMiniProgram(page, {
-      baseURL: wxaServer.url,
+      baseURL: fixtureBaseUrl(wxaServer.url),
       listPages: () => wxaServer.builder.build().then(build => build.pages, () => null),
       webViewWindow: wxaWebView === 'window'
     });
