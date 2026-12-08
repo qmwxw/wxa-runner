@@ -5,7 +5,7 @@
  * wx.getStorageSync 读不到新值。
  */
 
-import type { MockValue, RouteHandler, SetupApi, SetupConfig, SetupEnv, WebViewUrlRewrite } from '../../setup';
+import type { CloudConfig, MockValue, RouteHandler, SetupApi, SetupConfig, SetupEnv, WebViewUrlRewrite } from '../../setup';
 import { proxyFetch } from './api/network';
 import type { ApiRegistry } from './api/registry';
 import type { RequestRoutes } from './api/routes';
@@ -17,6 +17,8 @@ export interface SetupTarget {
   api: ApiRegistry;
   routes: RequestRoutes;
   webViews: WebViewUrlHooks;
+  /** 配置云开发本地适配；不配置时保持原来的不支持行为 */
+  configureCloud?(config: CloudConfig, env: SetupEnv): void;
 }
 
 export interface SetupSummary {
@@ -24,9 +26,10 @@ export interface SetupSummary {
   mock: string[];
   network: string[];
   webView: number;
+  cloud: string[];
 }
 
-const CONFIG_KEYS = ['storage', 'mock', 'network', 'webView', 'run'];
+const CONFIG_KEYS = ['storage', 'mock', 'network', 'webView', 'cloud', 'run'];
 const NETWORK_KEYS = ['routes'];
 const WEBVIEW_KEYS = ['rewriteUrl'];
 const STORAGE_NAMESPACE = 's0';
@@ -41,7 +44,7 @@ const STORAGE_API = /^(get|set|remove|clear)Storage(Info)?(Sync)?$/;
  * @throws 配置写错或 setup 自身执行出错时；此时已应用的部分不会回滚，调用方不应继续启动小程序
  */
 export async function applySetup(definition: unknown, target: SetupTarget, env: SetupEnv): Promise<SetupSummary> {
-  const summary: SetupSummary = { storage: [], mock: [], network: [], webView: 0 };
+  const summary: SetupSummary = { storage: [], mock: [], network: [], webView: 0, cloud: [] };
   const record = (list: string[], name: string) => {
     if (!list.includes(name)) list.push(name);
   };
@@ -84,6 +87,11 @@ export async function applySetup(definition: unknown, target: SetupTarget, env: 
   for (const [api, impl] of Object.entries(config.mock || {})) mock(api, impl);
   for (const [pattern, handler] of Object.entries(config.network?.routes || {})) route(pattern, handler);
   if (config.webView?.rewriteUrl) rewriteWebViewUrl(config.webView.rewriteUrl);
+  if (config.cloud) {
+    if (!target.configureCloud) throw new Error('当前运行环境不支持 cloud 配置');
+    target.configureCloud(config.cloud, env);
+    summary.cloud = [config.cloud.mode || 'mock'];
+  }
 
   if (config.run) {
     const wxa: SetupApi = {
@@ -118,6 +126,7 @@ export function formatSetupSummary(summary: SetupSummary): string {
   if (summary.mock.length) lines.push(`  mock     ${summary.mock.join(', ')}`);
   if (summary.network.length) lines.push(`  network  ${summary.network.join(', ')}`);
   if (summary.webView) lines.push(`  webView  ${summary.webView} 条改写规则`);
+  if (summary.cloud.length) lines.push(`  cloud    ${summary.cloud.join(', ')}（本地测试环境，不连接真实云）`);
   return lines.join('\n');
 }
 
@@ -153,8 +162,48 @@ async function resolveConfig(definition: unknown, env: SetupEnv): Promise<SetupC
       throw new Error('webView.rewriteUrl 需要是函数，返回新的地址；不替换时返回 undefined');
     }
   }
+  if (config.cloud !== undefined) resolveCloudConfig(config.cloud);
   if (config.run !== undefined && typeof config.run !== 'function') throw new Error('run 需要是函数');
   return config as SetupConfig;
+}
+
+function resolveCloudConfig(value: unknown): void {
+  if (!isPlainObject(value)) throw new Error('cloud 需要是对象');
+  const cloud = value as Record<string, unknown>;
+  const allowed = ['mode', 'env', 'allowedEnvs', 'user', 'functions', 'data', 'files', 'gateway', 'productionGuard'];
+  const unknown = Object.keys(cloud).filter(key => !allowed.includes(key));
+  if (unknown.length) throw new Error(`cloud 下未知的配置项 ${unknown.join(', ')}，可用的配置项：${allowed.join(', ')}`);
+  if (cloud.mode !== undefined && !['mock', 'gateway', 'disabled'].includes(cloud.mode as string)) {
+    throw new Error("cloud.mode 只能是 'mock'、'gateway' 或 'disabled'");
+  }
+  if (cloud.env !== undefined && typeof cloud.env !== 'string') throw new Error('cloud.env 需要是字符串');
+  if (cloud.allowedEnvs !== undefined && (!Array.isArray(cloud.allowedEnvs) || cloud.allowedEnvs.some(env => typeof env !== 'string'))) {
+    throw new Error('cloud.allowedEnvs 需要是字符串数组');
+  }
+  if (cloud.user !== undefined && !isPlainObject(cloud.user)) throw new Error('cloud.user 需要是对象');
+  if (cloud.functions !== undefined) {
+    if (!isPlainObject(cloud.functions)) throw new Error('cloud.functions 需要是 { 函数名: 返回值或函数 } 形式的对象');
+    for (const name of Object.keys(cloud.functions)) {
+      if ((cloud.functions as Record<string, unknown>)[name] === undefined) {
+        throw new Error(`cloud.functions.${name} 需要是函数或返回值`);
+      }
+    }
+  }
+  if (cloud.data !== undefined) {
+    if (!isPlainObject(cloud.data)) throw new Error('cloud.data 需要是 { 集合名: 文档数组 } 形式的对象');
+    for (const [name, docs] of Object.entries(cloud.data)) {
+      if (!Array.isArray(docs) || docs.some(doc => !isPlainObject(doc))) throw new Error(`cloud.data.${name} 需要是文档数组`);
+    }
+  }
+  if (cloud.files !== undefined && !isPlainObject(cloud.files)) throw new Error('cloud.files 需要是 { cloudPath: 内容 } 形式的对象');
+  if (cloud.gateway !== undefined) {
+    if (!isPlainObject(cloud.gateway) || typeof cloud.gateway.url !== 'string' || !cloud.gateway.url) {
+      throw new Error('cloud.gateway.url 需要是本地网关地址');
+    }
+  }
+  if (cloud.productionGuard !== undefined && typeof cloud.productionGuard !== 'boolean') {
+    throw new Error('cloud.productionGuard 需要是布尔值');
+  }
 }
 
 function checkMock(api: string, impl: unknown) {

@@ -5,8 +5,10 @@
  * App/Page 的生命周期全部由官方基础库根据这个事件驱动。
  */
 
+import type { CloudConfig, SetupEnv } from '../../setup';
 import type { ConsoleLevel } from '../consoleHook';
 import type { AppInfo, ForwardConsole, FrameBridge, FrameKind, HostApi, InvokeCallback } from '../types';
+import { CloudAdapter } from './api/cloud/adapter';
 import { ConsoleForwarder, ConsoleReport } from './ConsoleForwarder';
 import { caughtError, RecentErrors } from './frameErrors';
 import { ApiContext, ApiRegistry, ApiResult, fail, ok } from './api/registry';
@@ -84,6 +86,8 @@ export class Host implements HostApi {
   readonly api = new ApiRegistry(context => this.reportUnimplemented(context));
   readonly shell: PhoneShell;
   readonly storage: MiniProgramStorage;
+  /** setup 配置的云开发本地适配；业务代码第一次 require 时装到 wx.cloud 上 */
+  cloudAdapter: CloudAdapter | null = null;
   /** setup 和测试 API 声明的请求拦截 */
   readonly routes = new RequestRoutes();
   /** setup 声明的 web-view 地址改写规则 */
@@ -139,6 +143,11 @@ export class Host implements HostApi {
     this.shell.onBack(() => this.enqueueRoute(() => this.navigateBack(1)));
 
     this.registerApis();
+  }
+
+  /** setup 的 cloud 配置；在业务代码第一次 require、装 wx API 时生效 */
+  configureCloud(config: CloudConfig, env: SetupEnv): void {
+    this.cloudAdapter = new CloudAdapter(config, env);
   }
 
   async start(target: LaunchTarget) {

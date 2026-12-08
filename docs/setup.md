@@ -255,6 +255,51 @@ export default defineSetup(() => ({
 - `context` 里有 `pagePath`（web-view 所属页面）、`webviewId`、`htmlId`，可以按页面决定改不改
 - 用途举例：有些 H5 只按 UA 判断"是不是在小程序里"，而浏览器里改不了 iframe 的 UA，可以在地址上追加一个只在本机出现的标记，让 H5 在模拟器里走小程序分支
 
+### cloud
+
+`wx.cloud` 的本地测试适配。默认关闭（保持原来的「不支持云开发」行为）；配置后，`wx.cloud.init`、`callFunction`、`database`、`uploadFile` / `downloadFile` / `getTempFileURL` / `deleteFile` 都由浏览器内存实现。**它不会连接真实 CloudBase，也不会把 mock 当成真实执行成功。**
+
+```ts
+export default defineSetup(() => ({
+  cloud: {
+    env: 'local-test',
+    user: { openid: 'test-openid', nickName: '测试用户' },
+    functions: {
+      // 云函数名 -> 返回值，或 (data, context) => 返回值
+      scoreRoom: (data, context) => ({ ok: true, data: { action: data.action, openid: context.openid } })
+    },
+    data: {
+      todos: [{ _id: '1', title: '本地测试数据', done: false }]
+    }
+  }
+}));
+```
+
+| 配置项 | 作用 |
+| --- | --- |
+| `mode` | `mock`（默认，全本地）、`gateway`（callFunction 转发到本地网关）、`disabled` |
+| `env` | `wx.cloud.init` 使用的 env，默认 `local-test` |
+| `user` | 模拟用户身份，`openid`、`appid`、`unionid`、昵称等；云函数 context 里能拿到 |
+| `functions` | 云函数名 → 返回值或函数；没有配置的函数会返回明确的失败，不会伪造成功 |
+| `data` | 集合名 → 初始文档数组，供 `db.collection().get()` 使用 |
+| `files` | cloudPath → 文本 / base64，供云存储读取；上传的文件也保存在内存里 |
+| `gateway` | 本地云函数网关 `{ url, token?, timeoutMs? }`，只在 `mode: gateway` 时使用 |
+| `productionGuard` | 默认 `true`；gateway 模式拒绝看起来像生产环境的 env，除非在 `allowedEnvs` 显式允许 |
+
+数据库支持常用链式 API：`collection`、`doc`、`where`、`orderBy`、`limit`、`skip`、`field`、`get`、`count`、`add`、`update`、`set`、`remove`、`watch`，以及 `db.command` 的 `eq` / `neq` / `gt` / `gte` / `lt` / `lte` / `in` / `nin` / `exists` / `regex` / `and` / `or` 等。更新指令支持 `inc`、`mul`、`push`、`pop`、`shift`、`unshift`、`remove`、`set`、`min`、`max`。
+
+云存储的文件内容只在当前页面生命周期内存在，刷新后重置；`uploadFile` 的 `filePath` 需要是浏览器能 fetch 的地址（如选择图片返回的临时地址）。本地网关的约定：
+
+```text
+POST <gateway.url>/callFunction
+Authorization: Bearer <token>       # 可选
+{ "name": "...", "data": ..., "context": { "env", "openid", "appid", "unionid", "user" } }
+
+200 { "result": ... }               # 或 { "error": "..." }
+```
+
+> 生产安全：默认 mock 模式完全不联网；gateway 模式只允许显式配置的地址，并默认拒绝 `cloud1-*` / `prod*` 之类的 env。不要把小程序的真实云环境密钥放进 setup，setup 会下发到浏览器。
+
 ### run
 
 前三项之后执行的函数，可以是 async 的，适合先发请求、再决定写什么。参数 `wxa` 有：

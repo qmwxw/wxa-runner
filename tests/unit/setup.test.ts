@@ -283,7 +283,7 @@ describe('setup 的写法', () => {
 
   it('写错的配置项直接报错，并列出可用的配置项', async () => {
     const { target } = createTarget();
-    await expect(applySetup({ storge: { token: 'x' } } as any, target, {})).rejects.toThrow(/storge.*storage, mock, network, webView, run/);
+    await expect(applySetup({ storge: { token: 'x' } } as any, target, {})).rejects.toThrow(/storge.*storage, mock, network, webView, cloud, run/);
   });
 
   it('setup 默认导出不是对象或函数时报错', async () => {

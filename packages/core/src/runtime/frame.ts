@@ -14,6 +14,8 @@ import { installSingleContextLibLoader, installWeixinJSContext } from './context
 import { fileSession } from './fileSession';
 import { PROXY_PREFIX, toServerPath } from './networkPanel';
 import { guardSdkGlobals, installApiStubs } from './sdkStubs';
+import type { CloudAdapter } from './host/api/cloud/adapter';
+import { installCloudApi } from './host/api/cloud/adapter';
 import type { FrameBridge, FrameKind, HostApi } from './types';
 import { createWeixinWorker } from './workers';
 
@@ -144,7 +146,11 @@ function hookRequire(beforeBusinessCode?: () => void) {
   let real: unknown;
   let businessCodeStarted = false;
   const wrapper = function (this: unknown, ...args: unknown[]) {
-    if (g.wx) installApiStubs(g.wx);
+    if (g.wx) {
+    installApiStubs(g.wx);
+    // setup 配置了 cloud 时，在业务代码执行前替换成本地适配
+    installCloudApi(g.wx, (host as { cloudAdapter?: CloudAdapter | null }).cloudAdapter ?? null);
+  }
     if (!businessCodeStarted) {
       businessCodeStarted = true;
       beforeBusinessCode?.();

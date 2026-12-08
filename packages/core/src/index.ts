@@ -9,7 +9,7 @@ export { bundleSetup, findSetupFile } from './server/setup';
 export { findConfigFile, loadConfigFile, CONFIG_FILE_NAMES } from './server/config';
 export type { WxaConfig } from './server/config';
 export { handleProxy } from './server/proxy';
-export type { DevServerMiddleware, DevServerOptions, WebviewScript } from './server/DevServer';
+export type { DevServerBuildEvent, DevServerEvents, DevServerMiddleware, DevServerOptions, WebviewScript } from './server/DevServer';
 export type { DevServerExtension, ExtensionContext, ExtensionEntry, ExtensionSetup } from './server/extensions';
 export { AppBuilder } from './project/AppBuilder';
 export type { AppBuilderOptions, BuildResult } from './project/AppBuilder';
@@ -21,6 +21,7 @@ export type { ApiContext, ApiHandler, ApiResult } from './runtime/host/api/regis
 export type { FrameError } from './runtime/host/Host';
 export type { PageSnapshot, RecordedRequest, WebViewInfo, WxaTestApi } from './runtime/host/testApi';
 export type {
+  CloudConfig, CloudContext, CloudFileSeed, CloudFunctionHandler, CloudGatewayConfig, CloudUser,
   MockConfig, MockRequest, MockResponse, MockValue, NetworkConfig, RouteHandler,
   SetupApi, SetupConfig, SetupContext, SetupDefinition
 } from './setup';

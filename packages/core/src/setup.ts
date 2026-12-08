@@ -116,6 +116,61 @@ export interface WebViewConfig {
   rewriteUrl?: WebViewUrlRewrite;
 }
 
+/** 云开发本地 mock 的用户身份，冒充 openid 等测试数据，不连接真实云环境 */
+export interface CloudUser {
+  openid?: string;
+  appid?: string;
+  unionid?: string;
+  nickName?: string;
+  avatarUrl?: string;
+  [key: string]: unknown;
+}
+
+/** 云函数 mock 的上下文，对应云函数侧的 wx-server-sdk getWXContext() 常用字段 */
+export interface CloudContext {
+  env: string;
+  openid: string;
+  appid: string;
+  unionid?: string;
+  /** mock：本地函数；gateway：本地云函数网关 */
+  source: 'mock' | 'gateway';
+  user: CloudUser;
+}
+
+export type CloudFunctionHandler = (data: unknown, context: CloudContext) => unknown | Promise<unknown>;
+
+export type CloudFileSeed = string | { text: string; contentType?: string } | { base64: string; contentType?: string };
+
+export interface CloudGatewayConfig {
+  /** 本地云函数网关地址，如 http://127.0.0.1:8787；只接受显式配置的地址，不会连接微信云 */
+  url: string;
+  token?: string;
+  timeoutMs?: number;
+}
+
+/**
+ * 云开发测试适配。默认 mock：函数、数据库、云存储都在浏览器内存里，绝不访问真实云环境。
+ * gateway 模式只把 callFunction 转发到显式配置的本地网关，数据库和存储仍是本地数据。
+ */
+export interface CloudConfig {
+  /** mock：纯本地；gateway：callFunction 走本地网关；disabled：保持原来的不支持行为 */
+  mode?: 'mock' | 'gateway' | 'disabled';
+  /** 小程序 wx.cloud.init 里的 env；默认 local-test */
+  env?: string;
+  /** gateway 模式允许的 env；不配置时只允许 local/test/dev 前缀 */
+  allowedEnvs?: string[];
+  user?: CloudUser;
+  /** 云函数名 -> 返回值；可以传函数，参数是调用 data 和上下文 */
+  functions?: Record<string, CloudFunctionHandler>;
+  /** 初始数据库数据：集合名 -> 文档数组 */
+  data?: Record<string, Array<Record<string, unknown>>>;
+  /** 初始云存储文件：cloudPath -> 文本或 base64 */
+  files?: Record<string, CloudFileSeed>;
+  gateway?: CloudGatewayConfig;
+  /** 是否拒绝看起来像生产环境的 env（默认 true）；mock 模式不联网但仍会提示 */
+  productionGuard?: boolean;
+}
+
 export interface SetupConfig {
   /** 预置到 wx.setStorage 的数据，值保持原类型（对象、数字、Date 等），覆盖同名旧值 */
   storage?: Record<string, unknown>;
@@ -123,6 +178,8 @@ export interface SetupConfig {
   mock?: MockConfig;
   network?: NetworkConfig;
   webView?: WebViewConfig;
+  /** 云开发测试适配；不配置时保持原来的「不支持云开发」行为 */
+  cloud?: CloudConfig;
   /** 声明式配置之后执行，适合异步或动态逻辑（如现场向测试后端换一个新 token） */
   run?(wxa: SetupApi): void | Promise<void>;
 }

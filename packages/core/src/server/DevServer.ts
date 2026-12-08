@@ -80,6 +80,29 @@ const RESERVED_PREFIXES = ['/__wxa__', '/__baselib__', '/__plugin__'];
  */
 const APP_ROUTES = /^\/(?:__wxa__\/(?:appservice\.html|subcontext\.html|worker\.js|service-|page-|webview\/.+\.html$|plugin\/|module\/)|__plugin__\/)/;
 
+/** 一次编译的结果，管理后台、IDE 等外部工具用，不改变现有的日志输出 */
+export interface DevServerBuildEvent {
+  ok: boolean;
+  /** 是否是启动时的首轮编译 */
+  initial: boolean;
+  pages: number;
+  components: number;
+  durationMs: number;
+  error?: string;
+  /** 触发这次编译的文件；首轮编译时为空 */
+  files?: string[];
+  /** true 表示退回整页刷新，false 表示热更新；首轮编译为 undefined */
+  reload?: boolean;
+}
+
+/** 开发服务器的结构化事件，供管理后台等外部工具订阅；回调抛错不会影响服务器 */
+export interface DevServerEvents {
+  onListening?(info: { url: string; port: number }): void;
+  onBuild?(event: DevServerBuildEvent): void;
+  /** 浏览器通过 /__wxa__/ws 转发来的 console.warn / console.error（需要 forwardConsole） */
+  onConsole?(report: { level: 'warn' | 'error'; text: string }): void;
+}
+
 export interface DevServerOptions {
   projectPath: string;
   /** 不传时从 3000 起找空闲的端口；指定的端口被占用时启动失败；传 0 使用随机端口 */
@@ -126,6 +149,8 @@ export interface DevServerOptions {
   wxmlTransform?: (code: string, file: string) => string;
   /** 开发服务器扩展：把上面几个扩展点打包在一起的开发工具，按顺序合并在直接给出的选项之后，见 extensions.ts */
   extensions?: DevServerExtension[];
+  /** 结构化事件，用于管理后台等外部工具；普通的日志输出不受影响 */
+  events?: DevServerEvents;
   logger?: Pick<Console, 'log' | 'warn' | 'error'>;
 }
 
@@ -228,9 +253,24 @@ export class DevServer {
     try {
       const build = await this.builder.build();
       this.logger.log(`[wxa-runner] 编译完成：${build.pages.length} 个页面，${build.components.length} 个组件，${build.durationMs}ms`);
+      this.emitBuild({
+        ok: true,
+        initial: true,
+        pages: build.pages.length,
+        components: build.components.length,
+        durationMs: build.durationMs
+      });
     } catch (error) {
       this.lastBuildFailed = true;
       this.logger.error(`[wxa-runner] 编译失败：\n${(error as Error).message}`);
+      this.emitBuild({
+        ok: false,
+        initial: true,
+        pages: 0,
+        components: 0,
+        durationMs: 0,
+        error: (error as Error).message
+      });
     }
 
     const server = http.createServer(this.app);
@@ -239,7 +279,9 @@ export class DevServer {
     this.sockets.on('connection', socket => {
       // 消息超过 maxPayload 等协议错误时 ws 会断开这个连接；没有监听器的 error 事件会让整个进程退出
       socket.on('error', () => undefined);
-      if (this.options.forwardConsole) printBrowserReports(socket, this.logger);
+      if (this.options.forwardConsole) {
+        printBrowserReports(socket, this.logger, report => this.emit(event => event.onConsole?.(report)));
+      }
     });
     this.socketProxy = createSocketProxy();
     server.on('upgrade', (req, socket, head) => {
@@ -266,6 +308,7 @@ export class DevServer {
     this.server = server;
     this.lanAccess = LOCAL_HOST_OF_ANY_ADDRESS.has(host);
     this.address = `http://${LOCAL_HOST_OF_ANY_ADDRESS.get(host) ?? host}:${port}`;
+    this.emit(event => event.onListening?.({ url: this.address, port }));
 
     // 启动时先取一次：新版开发者工具要先为项目开启自动化接口，第一次 wx.login 就不用等；不可用时在终端提示原因
     this.ticketSource?.()
@@ -586,11 +629,21 @@ export class DevServer {
         const plan = reloadOnly ? null : planHotUpdate(files, build);
         this.logger.log(`[wxa-runner] ${label} 已更新，重新编译 ${build.durationMs}ms${plan ? '，热更新' : ''}`);
         this.broadcast(plan ? { type: 'hot', version: build.version, ...plan } : { type: 'reload' });
+        this.emitBuild({
+          ok: true,
+          initial: false,
+          pages: build.pages.length,
+          components: build.components.length,
+          durationMs: build.durationMs,
+          files,
+          reload: !plan
+        });
       } catch (error) {
         this.lastBuildFailed = true;
         const message = (error as Error).message;
         this.logger.error(`[wxa-runner] 编译失败：\n${message}`);
         this.broadcast({ type: 'error', message });
+        this.emitBuild({ ok: false, initial: false, pages: 0, components: 0, durationMs: 0, error: message, files });
       }
     });
     return this.watcher.ready;
@@ -601,6 +654,20 @@ export class DevServer {
     this.sockets?.clients.forEach(client => {
       if (client.readyState === WebSocket.OPEN) client.send(data);
     });
+  }
+
+  /** 外部工具的事件回调抛错不能影响开发服务器本身 */
+  private emit(call: (events: DevServerEvents) => void): void {
+    if (!this.options.events) return;
+    try {
+      call(this.options.events);
+    } catch (error) {
+      this.logger.warn(`[wxa-runner] 事件回调出错：${(error as Error).message}`);
+    }
+  }
+
+  private emitBuild(event: DevServerBuildEvent): void {
+    this.emit(events => events.onBuild?.(event));
   }
 }
 

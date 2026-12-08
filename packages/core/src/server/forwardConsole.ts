@@ -12,7 +12,11 @@ const LIMIT_PER_SECOND = 20;
 // oxlint-disable-next-line no-control-regex -- 就是要匹配控制字符
 const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
-export function printBrowserReports(socket: WebSocket, logger: Pick<Console, 'warn' | 'error'>) {
+export function printBrowserReports(
+  socket: WebSocket,
+  logger: Pick<Console, 'warn' | 'error'>,
+  onReport?: (report: { level: 'warn' | 'error'; text: string }) => void
+) {
   let windowStart = 0;
   let printed = 0;
   let dropped = 0;
@@ -35,7 +39,9 @@ export function printBrowserReports(socket: WebSocket, logger: Pick<Console, 'wa
       return;
     }
     printed++;
-    logger[report.level](`[wxa-runner] ${clean(report.text)}`);
+    const text = clean(report.text);
+    logger[report.level](`[wxa-runner] ${text}`);
+    onReport?.({ level: report.level, text });
   });
 }
 
