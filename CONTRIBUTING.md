@@ -11,6 +11,7 @@ packages/
   core/        @open-wxa/wxa-runner-core       项目构建、开发服务器、浏览器端运行时
   cli/         wxa-runner                      命令行（包名不带 scope，npx wxa-runner 直接可用）
   playwright/  @open-wxa/wxa-runner-playwright Playwright fixture
+  console/     @open-wxa/wxa-console           多项目预览/调试管理后台 miniprogram-preview（private，不发布）
   viewer/      @open-wxa/wxa-viewer            把小程序打成 .wxapack 在浏览器里运行，命令是 wxa-runner viewer（private，不发布；只用 core 的公开导出）
 examples/      showcase（覆盖主要功能，「能力」页逐项对照原生组件和 API）、hello-world（发布前试跑用）、custom-tabbar（自定义 tabBar）、subpackages（分包预下载和分包异步化）、worker（Worker）
 tests/         unit / integration / e2e，playwright（用 fixture 写的用例）
@@ -24,6 +25,7 @@ pnpm install
 pnpm build
 pnpm test            # 单元 + 集成 + e2e
 pnpm test:playwright # tests/playwright，用 Playwright 的 test runner 跑，需要先 pnpm build
+pnpm --filter @open-wxa/wxa-console build  # 构建管理后台（Node 端 + Vue 前端）
 pnpm test:coverage
 WXA_BASELIB=3.8.8 pnpm test  # 在指定的基础库版本上跑全部测试（不指定时用默认选中的版本）
 pnpm lint            # oxlint，有警告也算失败，CI 会跑

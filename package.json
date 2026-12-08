@@ -18,7 +18,9 @@
     "prepare": "husky",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
-    "docs:preview": "vitepress preview docs"
+    "docs:preview": "vitepress preview docs",
+    "console:build": "pnpm --filter @open-wxa/wxa-console build",
+    "console:start": "node packages/console/dist/cli.js"
   },
   "keywords": [
     "wechat",
@@ -34,7 +36,7 @@
     "@commitlint/cli": "^20.5.3",
     "@commitlint/config-conventional": "^20.5.3",
     "@open-wxa/wxa-runner-playwright": "workspace:*",
-    "@playwright/test": "^1.64.0",
+    "@playwright/test": "1.65.2",
     "@types/express": "^4.17.21",
     "@types/node": "^20.10.0",
     "@types/ws": "^8.18.2",
@@ -43,7 +45,7 @@
     "husky": "^9.1.7",
     "oxfmt": "^0.74.0",
     "oxlint": "^1.89.0",
-    "playwright": "^1.64.0",
+    "playwright": "1.65.2",
     "tsup": "^8.0.1",
     "typescript": "^5.3.2",
     "vitepress": "^1.6.4",

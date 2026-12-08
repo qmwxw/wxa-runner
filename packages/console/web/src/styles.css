@@ -1,0 +1,89 @@
+:root {
+  --wxa-green: #07c160;
+  --wxa-green-dark: #06ad56;
+  --wxa-bg: #f5f7fa;
+  --wxa-border: #e4e7ed;
+  --wxa-text: #303133;
+  --wxa-muted: #909399;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  color: var(--wxa-text);
+  background: var(--wxa-bg);
+}
+
+.app-shell { display: flex; height: 100%; overflow: hidden; }
+.sidebar {
+  width: 288px;
+  flex: 0 0 288px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-right: 1px solid var(--wxa-border);
+}
+.sidebar-header { padding: 18px 16px 12px; border-bottom: 1px solid var(--wxa-border); }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+.brand-mark {
+  width: 30px; height: 30px; border-radius: 9px;
+  display: grid; place-items: center;
+  background: var(--wxa-green); color: #fff; font-size: 17px;
+}
+.sidebar-actions { display: flex; gap: 8px; margin-top: 14px; }
+.sidebar-actions .el-button { flex: 1; }
+.project-list { flex: 1; overflow: auto; padding: 8px; }
+.project-item {
+  padding: 11px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  margin-bottom: 6px;
+  transition: background .15s, border-color .15s;
+}
+.project-item:hover { background: #f7f8fa; }
+.project-item.active { background: #eefaf3; border-color: #b7ebcf; }
+.project-item-top { display: flex; align-items: center; gap: 8px; }
+.project-name { font-size: 14px; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-meta { margin-top: 5px; font-size: 12px; color: var(--wxa-muted); display: flex; gap: 8px; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: #c0c4cc; }
+.status-dot.running { background: var(--wxa-green); box-shadow: 0 0 0 3px rgba(7,193,96,.12); }
+.status-dot.starting, .status-dot.stopping { background: #e6a23c; }
+.status-dot.failed { background: #f56c6c; }
+
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.topbar {
+  height: 56px; flex: 0 0 56px;
+  background: #fff; border-bottom: 1px solid var(--wxa-border);
+  display: flex; align-items: center; gap: 12px; padding: 0 18px;
+}
+.topbar-title { font-size: 15px; font-weight: 600; }
+.topbar-spacer { flex: 1; }
+.health { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--wxa-muted); }
+.health .ok { color: var(--wxa-green); }
+.health .bad { color: #f56c6c; }
+.workspace { flex: 1; overflow: auto; padding: 16px 18px 24px; }
+.workspace-empty { height: 100%; display: grid; place-items: center; color: var(--wxa-muted); }
+.project-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.project-head h2 { margin: 0; font-size: 18px; }
+.project-head .appid { color: var(--wxa-muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.toolbar { margin-top: 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.toolbar .grow { flex: 1; }
+.panel { background: #fff; border: 1px solid var(--wxa-border); border-radius: 12px; margin-top: 14px; overflow: hidden; }
+.panel-header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--wxa-border); font-weight: 600; font-size: 14px; }
+.panel-body { padding: 14px; }
+.preview-body { padding: 0; background: #eef1f5; }
+.preview-frame { width: 100%; height: calc(100vh - 300px); min-height: 980px; border: 0; display: block; background: #fff; }
+.narrow-form .el-form-item { margin-bottom: 14px; }
+.console-list { max-height: 420px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.console-line { padding: 5px 8px; border-bottom: 1px solid #f2f3f5; white-space: pre-wrap; word-break: break-all; }
+.console-line.error { color: #c45656; background: #fff7f7; }
+.console-line.warn { color: #b88230; background: #fffaf0; }
+.console-time { color: #a8abb2; margin-right: 8px; }
+.muted { color: var(--wxa-muted); font-size: 12px; }
+.alert-space { margin-top: 12px; }
+.screenshot-image { width: 100%; max-height: 70vh; object-fit: contain; background: #f0f2f5; }
+.setup-editor textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.55; }
+.tab-pane { padding-top: 14px; }
+.el-table .cell { font-size: 12px; }

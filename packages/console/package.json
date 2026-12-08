@@ -1,0 +1,48 @@
+{
+  "name": "@open-wxa/wxa-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Multi-project WeChat mini-program preview and debugging console",
+  "license": "MIT",
+  "author": "open-wxa",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qmwxw/wxa-runner.git",
+    "directory": "packages/console"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "wxa-console": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup && vite build --config web/vite.config.ts",
+    "dev:server": "tsup --watch",
+    "dev:web": "vite --config web/vite.config.ts",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@open-wxa/wxa-runner-core": "workspace:*",
+    "@open-wxa/wxa-runner-extractor": "workspace:*",
+    "express": "^4.18.2",
+    "playwright": "^1.65.2",
+    "ws": "^8.18.2"
+  },
+  "devDependencies": {
+    "@element-plus/icons-vue": "^2.3.1",
+    "@types/express": "^4.17.21",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "element-plus": "^2.9.11",
+    "tsup": "^8.0.1",
+    "typescript": "^5.3.2",
+    "vite": "^6.3.5",
+    "vue": "^3.5.17"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

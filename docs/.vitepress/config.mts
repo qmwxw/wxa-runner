@@ -154,7 +154,8 @@ export default defineConfig({
           { text: '启动前准备（setup）', link: '/setup' },
           { text: '借用开发者工具登录态', link: '/devtools-login' },
           { text: '热更新', link: '/hot-reload' },
-          { text: '查看器', link: '/viewer' }
+          { text: '查看器', link: '/viewer' },
+          { text: '预览管理后台与 Docker', link: '/console' }
         ]
       },
       {

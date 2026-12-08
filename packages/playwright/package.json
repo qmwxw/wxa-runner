@@ -45,10 +45,10 @@
     "@open-wxa/wxa-runner-core": "workspace:*"
   },
   "peerDependencies": {
-    "@playwright/test": ">=1.64.0"
+    "@playwright/test": ">=1.65.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.64.0",
+    "@playwright/test": "^1.65.2",
     "tsup": "^8.0.1",
     "typescript": "^5.3.2"
   },

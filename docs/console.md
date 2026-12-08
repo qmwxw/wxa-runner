@@ -1,0 +1,109 @@
+---
+description: miniprogram-preview 多项目预览与调试管理后台：Docker 部署、项目发现、启动/停止、手机模拟器、日志、网络、Mock、截图和智能体 API。
+---
+
+# 预览与调试管理后台
+
+`miniprogram-preview` 是 wxa-runner 的多项目管理后台。一个容器里可以同时运行多个小程序项目，每个项目是一个独立的开发服务器进程；浏览器预览、日志、网络请求和截图通过公共 browser-hub 完成，管理后台本身不安装 Chromium。
+
+## 启动
+
+```bash
+# 本机开发
+pnpm --filter @open-wxa/wxa-console build
+WXA_CONSOLE_WORKSPACE=/projects WXA_CONSOLE_DATA_DIR=./.wxa-console \
+WXA_CDP_URL=http://192.168.48.2:9222 WXA_CDP_HOST=192.168.48.3 \
+node packages/console/dist/cli.js
+# → http://localhost:3300/
+
+# Docker
+cp docker/.env.example docker/.env
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+默认端口 **3300**。挂载和网络约定：
+
+| 宿主机 | 容器 | 说明 |
+| --- | --- | --- |
+| `${WORKSPACE_DIR}` | `/workspace` | 小程序项目根目录，**只读** |
+| `${BASELIB_DIR}` | `/baselib` | 微信开发者工具下载的 `*.wxvpkg`，**只读**；不打进镜像 |
+| `miniprogram-preview-data` | `/data` | 项目配置、setup 覆盖文件、基础库解包缓存 |
+| `browser-hub-net` | 同名网络 | 用于解析并访问公共 browser-hub |
+
+> 微信基础库是腾讯版权代码，镜像不包含它。用 `BASELIB_DIR` 指向你合法获得的开发者工具基础库目录。
+
+## 功能
+
+- **项目发现/添加**：扫描工作区里的 `project.config.json`，自动解析 `miniprogramRoot`；也可以手动填写项目路径。
+- **独立运行**：每个项目一个子进程、一个端口；停止/重启不会影响其他项目，子进程异常退出会退避重启（最多 3 次）。
+- **手机模拟器**：预览页直接嵌入该项目自己的 wxa-runner 宿主页面，保留手机外壳、屏幕缩放、页面路由和热更新。
+- **设备尺寸**：内置 iPhone X / SE / 14 Pro Max、Android、iPad 预设；切换后重启项目并重新加载预览。
+- **编译状态**：首轮编译、热更新、编译失败和错误信息都会出现在项目卡片、日志和页面提示里。
+- **控制台/网络**：连接公共 browser-hub 后，为当前项目创建**独立 browser context**，查看 console、pageerror 和网络请求；关闭调解只会关闭本任务的 context，不会关闭公共浏览器或其他标签页。
+- **Mock/Setup**：在后台编辑 setup，保存在数据目录 `/data/setups/<id>.js`，不写入只读工作区；保存后自动重启。支持 `storage`、`mock`、`network.routes` 和 `cloud`（本地 CloudBase mock）。
+- **截图**：通过 browser-hub 截图，支持按当前路由和全页截图。
+- **智能体 API**：所有页面操作都有 REST 接口，见下文。
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `WXA_CONSOLE_HOST` | `0.0.0.0` | 后台监听地址 |
+| `WXA_CONSOLE_PORT` | `3300` | 后台端口 |
+| `WXA_CONSOLE_WORKSPACE` | `/workspace` 或当前目录 | 工作区根目录，冒号分隔多个 |
+| `WXA_CONSOLE_DATA_DIR` | `/data` 或 `./.wxa-console` | 配置和缓存目录 |
+| `WXA_CONSOLE_BASELIB_CACHE` | `<data>/cache/baselib` | 基础库解包缓存 |
+| `WXA_CONSOLE_PROJECT_HOST` | `0.0.0.0` | 各项目开发服务器的监听地址 |
+| `WXA_CONSOLE_TOKEN` | 空 | 设置后 `/api/*` 需要 `Authorization: Bearer <token>` |
+| `WXA_CONSOLE_PUBLIC_HOST` | 请求 Host | 生成预览地址时使用的主机名 |
+| `WXA_CDP_URL` | 空 | 直接指定 CDP 地址；优先于自动解析 |
+| `WXA_CDP_HOST` | 自动匹配网卡 | browser-hub 访问本容器用的地址 |
+| `WXA_BROWSER_HUB_HOST` | `browser-hub` | CDP 主机名，会解析成 IP（Chromium 不接受域名 Host） |
+| `WXA_BROWSER_HUB_PORT` | `9222` | CDP 端口 |
+| `WXA_VENDOR_DIR` | `/baselib` | 镜像里由用户挂载的基础库目录 |
+
+## REST API
+
+启动项目示例：
+
+```bash
+curl -X POST http://NAS:3300/api/projects \
+  -H 'content-type: application/json' \
+  -d '{"path":"/workspace/miniprograms/paidadada-jifen"}'
+
+curl -X POST http://NAS:3300/api/projects/<id>/start
+curl http://NAS:3300/api/projects/<id>
+```
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| GET | `/api/health` | 后台、基础库、公共浏览器状态 |
+| GET | `/api/projects` | 项目列表和运行状态 |
+| POST | `/api/projects/discover` | 扫描工作区 |
+| POST | `/api/projects` | 添加项目 `{path,name?}` |
+| PATCH | `/api/projects/:id` | 修改名称、设备、基础库、环境变量等 |
+| DELETE | `/api/projects/:id` | 删除后台配置（不删项目文件） |
+| POST | `/api/projects/:id/start` | 启动 |
+| POST | `/api/projects/:id/stop` | 停止 |
+| POST | `/api/projects/:id/restart` | 重启 |
+| GET | `/api/projects/:id/pages` | 页面路由和编译错误 |
+| GET | `/api/projects/:id/logs` | 最近 500 条日志 |
+| GET | `/api/projects/:id/events` | SSE：状态、编译、日志事件 |
+| GET | `/api/projects/:id/screenshot` | PNG 截图，可带 `?path=`、`&fullPage=1` |
+| POST | `/api/projects/:id/debug/start` | 创建本项目的调试 browser context |
+| GET | `/api/projects/:id/debug/state` | 当前 URL、console、network |
+| POST | `/api/projects/:id/debug/actions` | `navigate` / `click` / `fill` / `press` / `evaluate` / `waitFor` / `assert` |
+| DELETE | `/api/projects/:id/debug` | 只关闭本任务的 context |
+| GET/PUT/DELETE | `/api/projects/:id/setup` | 读取/保存/清除后台 setup |
+
+## 已知限制
+
+- 浏览器通过 **HTTP + 局域网 IP** 访问时不是安全上下文：Service Worker 不可用，查看器、Network 面板里的 mock 地址等依赖 SW 的能力会受限。需要这些能力时使用受信任 HTTPS，或给浏览器加启动参数（不属于本后台控制范围）。
+- 调试截图和 console/network 需要 browser-hub 可达；不可达时预览仍然可用，调试面板会提示连接失败。
+- 下载文件、摄像头/麦克风、专有音视频编解码依赖浏览器启动参数或编解码支持，公共浏览器不一定具备。
+- 一个项目一个端口；切换设备或修改 setup 会重启项目，页面状态会重置。
+- 只支持 `linux/amd64`（`miniprogram-compiler` 的 Linux 版本是 x86-64）。
+
+## 验收记录
+
+使用真实项目 `paidadada-jifen` 验证过：项目发现 → 启动 → 首页渲染 → 开始一桌 → 邀请页 → 牌桌 → 记一笔 → 分数更新 → 截图；CloudBase 的 `scoreRoom` 云函数通过 setup 的 `cloud.functions` 本地 mock，整个过程没有访问真实云环境。项目源码以只读方式挂载，后台只写 `/data`。
