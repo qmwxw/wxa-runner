@@ -126,29 +126,69 @@ export function createApp({ token, webDir, manager, runner, wechat }: ConsoleApp
   });
 
 
-  app.get('/api/projects/:id/wechat/status', (req, res) => {
+  app.get('/api/projects/:id/wechat/status', asyncHandler(async (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
-    res.json({ status: wechat.status(req.params.id) });
-  });
+    res.json({ status: await wechat.status(req.params.id) });
+  }));
 
-  app.get('/api/projects/:id/wechat/history', (req, res) => {
+  app.get('/api/projects/:id/wechat/history', asyncHandler(async (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
-    res.json({ history: wechat.history(req.params.id) });
-  });
+    res.json({ history: await wechat.history(req.params.id) });
+  }));
 
-  app.get('/api/projects/:id/wechat/progress', (req, res) => {
+  app.get('/api/projects/:id/wechat/progress', asyncHandler(async (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
-    res.json({ progress: wechat.progress_(req.params.id) });
-  });
+    res.json({ progress: await wechat.progress_(req.params.id) });
+  }));
+
+  app.get('/api/projects/:id/wechat/tasks', asyncHandler(async (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
+    res.json({ tasks: await wechat.tasks(req.params.id, limit) });
+  }));
+
+  app.get('/api/projects/:id/wechat/tasks/:taskId/qrcode', asyncHandler(async (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    const image = await wechat.taskQrcode(req.params.id, req.params.taskId);
+    res.setHeader('content-type', 'image/png');
+    res.setHeader('cache-control', 'no-store');
+    res.send(image);
+  }));
+
+  app.get('/api/projects/:id/wechat/tasks/:taskId', asyncHandler(async (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    res.json({ task: await wechat.task(req.params.id, req.params.taskId) });
+  }));
+
+  app.post('/api/projects/:id/wechat/tasks/:taskId/cancel', asyncHandler(async (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    res.json(await wechat.cancelTask(req.params.id, req.params.taskId, { actor: requestActor(req), ip: req.ip }));
+  }));
 
   app.post('/api/projects/:id/wechat/preview', asyncHandler(async (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
-    res.json(await wechat.preview(req.params.id, req.body || {}));
+    res.json(await wechat.preview(req.params.id, {
+      desc: req.body?.desc,
+      version: req.body?.version,
+      real: req.body?.real,
+      confirm: req.body?.confirm,
+      confirmToken: typeof req.body?.confirmToken === 'string' ? req.body.confirmToken : undefined,
+      actor: requestActor(req),
+      ip: req.ip
+    }));
   }));
 
   app.post('/api/projects/:id/wechat/upload', asyncHandler(async (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
-    res.json(await wechat.upload(req.params.id, { version: String(req.body?.version || ''), desc: String(req.body?.desc || ''), real: req.body?.real, confirm: req.body?.confirm }));
+    res.json(await wechat.upload(req.params.id, {
+      version: String(req.body?.version || ''),
+      desc: String(req.body?.desc || ''),
+      real: req.body?.real,
+      confirm: req.body?.confirm,
+      confirmToken: typeof req.body?.confirmToken === 'string' ? req.body.confirmToken : undefined,
+      actor: requestActor(req),
+      ip: req.ip
+    }));
   }));
 
   app.get('/api/projects/:id/tests', (req, res) => {
@@ -312,6 +352,12 @@ function httpError(status: number, message: string): Error & { status: number } 
   const error = new Error(message) as Error & { status: number };
   error.status = status;
   return error;
+}
+
+function requestActor(req: Request): string | null {
+  const header = req.headers['x-wxa-actor'];
+  const value = Array.isArray(header) ? header[0] : header;
+  return value || (typeof req.body?.actor === 'string' ? req.body.actor : null);
 }
 
 function asyncHandler(handler: (req: Request, res: Response) => Promise<unknown>): (req: Request, res: Response, next: NextFunction) => void {

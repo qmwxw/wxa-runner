@@ -41,13 +41,13 @@ describe.skipIf(!ready)('微信官方 CI 封装（dry-run）', () => {
       adminPort: 46400
     });
     const added = manager.add(path.join(workspace, 'demo'));
-    return { manager, wechat: new WechatCi(manager, dataDir), projectId: added.id, dataDir };
+    return { manager, wechat: new WechatCi(manager, dataDir, { env: {} }), projectId: added.id, dataDir };
   }
 
   it('默认 dry-run：生成二维码、校验上传，不调用微信服务器', async () => {
     const { manager, wechat, projectId, dataDir } = setup();
     try {
-      const status = wechat.status(projectId);
+      const status = await wechat.status(projectId);
       expect(status.appid).toBe('wx1234567890abcdef');
       expect(status.keyConfigured).toBe(false);
       expect(status.projectValid).toBe(true);
@@ -60,7 +60,7 @@ describe.skipIf(!ready)('微信官方 CI 封装（dry-run）', () => {
       expect(upload.dryRun).toBe(true);
       expect(upload.uploaded).toBe(false);
 
-      const history = wechat.history(projectId);
+      const history = await wechat.history(projectId);
       expect(history.length).toBeGreaterThanOrEqual(2);
       expect(history.every(item => item.mode === 'dry-run')).toBe(true);
       expect(fs.readdirSync(path.join(dataDir, 'wechat', 'keys'))).toEqual([]);

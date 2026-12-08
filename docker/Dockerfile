@@ -14,6 +14,7 @@ WORKDIR /app
 FROM base AS deps
 # 只复制清单，依赖层可以复用
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/ci-runner/package.json packages/ci-runner/
 COPY packages/cli/package.json packages/cli/
 COPY packages/compiler/package.json packages/compiler/
 COPY packages/console/package.json packages/console/

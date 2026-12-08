@@ -12,6 +12,7 @@ const server = new McpServer({ name: 'miniprogram-devops', version: '0.1.0' });
 const PROJECT = z.string().min(1).describe('项目 id，或项目名称/项目路径（如 paidadada-jifen）');
 const TARGET = z.enum(['miniProgram', 'host']).optional().describe('操作目标：miniProgram（默认，小程序渲染层）或 host（宿主页面）');
 const TIMEOUT = z.number().int().min(100).max(180000).optional().describe('超时毫秒数');
+const CONFIRM_TOKEN = z.string().min(16).optional().describe('真实操作确认口令，必须由用户在对话中明确提供；不要猜测或复用');
 const SCREENSHOT_DIR = process.env.WXA_MCP_SCREENSHOT_DIR || path.join(os.tmpdir(), 'wxa-mcp-screenshots');
 
 function result(payload: unknown, isError = false) {
@@ -429,21 +430,37 @@ server.registerTool('mini_wechat_status', {
 
 server.registerTool('mini_wechat_preview_qr', {
   title: '微信预览二维码',
-  description: '默认 dry-run 生成流程验证二维码；真实调用需要 real=true、confirm=true、后台 WXA_WECHAT_CI_ENABLE=1 和已配置私钥。',
+  description: '默认 dry-run 生成流程验证二维码；真实调用需要 real=true、confirm=true、用户明确提供的确认口令，以及后台开关、AppID 白名单和私钥。远程模式会自动等待任务完成并返回二维码。',
   inputSchema: {
     project: PROJECT,
     desc: z.string().optional(),
-    real: z.boolean().optional().describe('是否真实调用 miniprogram-ci，默认 false'),
-    confirm: z.boolean().optional().describe('真实调用必须显式 true')
+    real: z.boolean().optional().describe('是否真实调用官方 miniprogram-ci，默认 false'),
+    confirm: z.boolean().optional().describe('真实调用必须显式 true'),
+    confirmToken: CONFIRM_TOKEN
   },
   annotations: { readOnlyHint: false, openWorldHint: true }
-}, guarded(async ({ project, desc, real, confirm }) => {
+}, guarded(async ({ project, desc, real, confirm, confirmToken }) => {
   const found = await resolve(project);
   const response = await client.request(`/api/projects/${found.id}/wechat/preview`, {
-    method: 'POST', body: JSON.stringify({ desc, real, confirm }), timeoutMs: 180000
+    method: 'POST', body: JSON.stringify({ desc, real, confirm, confirmToken }), timeoutMs: 180000
   });
-  const meta: Record<string, unknown> = { ok: true, dryRun: response.dryRun, appid: response.appid, message: response.message, history: response.history };
-  const match = /^data:image\/png;base64,(.+)$/.exec(String(response.qrcodeDataUrl || ''));
+  const meta: Record<string, unknown> = { ok: response.ok, dryRun: response.dryRun, mode: response.mode, appid: response.appid, message: response.message, task: response.task, taskId: response.taskId };
+  let qrcodeData = response.qrcodeDataUrl;
+  if (response.taskId && !qrcodeData) {
+    try {
+      const task = await waitForWechatTask(found.id, response.taskId, 180000);
+      meta.task = task;
+      if (task.status !== 'success') throw new Error(task.error?.message || `远程任务 ${task.status}`);
+      const image = await client.wechatQrcode(found.id, task.id);
+      const file = saveScreenshot(image.buffer, `${found.name || found.id}-wechat-qr`);
+      meta.file = file;
+      return imageResult(image.buffer, image.contentType, meta);
+    } catch (error) {
+      meta.warning = (error as Error).message;
+      return result(meta);
+    }
+  }
+  const match = /^data:image\/png;base64,(.+)$/.exec(String(qrcodeData || ''));
   if (match) {
     const buffer = Buffer.from(match[1], 'base64');
     const file = saveScreenshot(buffer, `${found.name || found.id}-wechat-qr`);
@@ -455,31 +472,86 @@ server.registerTool('mini_wechat_preview_qr', {
 
 server.registerTool('mini_wechat_upload', {
   title: '上传微信开发版本',
-  description: '默认 dry-run 校验；真实上传需要 real=true、confirm=true、后台 WXA_WECHAT_CI_ENABLE=1 和私钥。只上传开发版本，不提交审核、不正式发布。',
+  description: '默认 dry-run 校验；真实上传需要 real=true、confirm=true、用户明确提供的确认口令，以及后台开关、AppID 白名单和私钥。远程模式返回异步任务，请用 mini_wechat_task_status 查询。只上传开发版本，不提交审核、不正式发布。',
   inputSchema: {
     project: PROJECT,
     version: z.string().min(1).describe('版本号，如 1.2.3'),
     desc: z.string().min(1).describe('版本描述'),
     real: z.boolean().optional().describe('真实上传，默认 false'),
-    confirm: z.boolean().optional().describe('真实上传必须显式 true')
+    confirm: z.boolean().optional().describe('真实上传必须显式 true'),
+    confirmToken: CONFIRM_TOKEN
   },
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
-}, guarded(async ({ project, version, desc, real, confirm }) => {
+}, guarded(async ({ project, version, desc, real, confirm, confirmToken }) => {
   const found = await resolve(project);
   return result(await client.request(`/api/projects/${found.id}/wechat/upload`, {
-    method: 'POST', body: JSON.stringify({ version, desc, real, confirm }), timeoutMs: 180000
+    method: 'POST', body: JSON.stringify({ version, desc, real, confirm, confirmToken }), timeoutMs: 180000
   }));
 }));
 
 server.registerTool('mini_wechat_history', {
   title: '微信上传历史',
-  description: '返回当前 AppID 的预览/上传历史（不包含私钥）。',
+  description: '返回当前 AppID 的预览/上传历史（远程模式合并远程任务，不包含私钥）。',
   inputSchema: { project: PROJECT },
   annotations: { readOnlyHint: true }
 }, guarded(async ({ project }) => {
   const found = await resolve(project);
   return result({ ok: true, history: await client.request(`/api/projects/${found.id}/wechat/history`).then((value: any) => value.history) });
 }));
+
+server.registerTool('mini_wechat_tasks', {
+  title: '微信 CI 远程任务列表',
+  description: '列出当前项目 AppID 的远程 CI 任务；不返回任何私钥或 Token。',
+  inputSchema: {
+    project: PROJECT,
+    limit: z.number().int().min(1).max(200).optional()
+  },
+  annotations: { readOnlyHint: true }
+}, guarded(async ({ project, limit }) => {
+  const found = await resolve(project);
+  return result({ ok: true, tasks: await client.request(`/api/projects/${found.id}/wechat/tasks?limit=${limit || 50}`).then((value: any) => value.tasks) });
+}));
+
+server.registerTool('mini_wechat_task_status', {
+  title: '微信 CI 远程任务状态',
+  description: '查询远程 CI 任务的排队、执行进度、错误和结果；任务必须属于当前项目 AppID。',
+  inputSchema: { project: PROJECT, taskId: z.string().min(1) },
+  annotations: { readOnlyHint: true }
+}, guarded(async ({ project, taskId }) => {
+  const found = await resolve(project);
+  return result({ ok: true, task: await client.request(`/api/projects/${found.id}/wechat/tasks/${encodeURIComponent(taskId)}`).then((value: any) => value.task) });
+}));
+
+server.registerTool('mini_wechat_task_qrcode', {
+  title: '微信 CI 任务二维码',
+  description: '返回远程预览任务生成的二维码图片；任务未成功或没有二维码时返回错误。',
+  inputSchema: { project: PROJECT, taskId: z.string().min(1) },
+  annotations: { readOnlyHint: true }
+}, guarded(async ({ project, taskId }) => {
+  const found = await resolve(project);
+  const image = await client.wechatQrcode(found.id, taskId);
+  return imageResult(image.buffer, image.contentType, { ok: true, projectId: found.id, taskId });
+}));
+
+server.registerTool('mini_wechat_task_cancel', {
+  title: '取消微信 CI 远程任务',
+  description: '取消排队中的任务；已经开始的上传无法保证撤销，最终以微信侧结果为准。',
+  inputSchema: { project: PROJECT, taskId: z.string().min(1) },
+  annotations: { readOnlyHint: false, destructiveHint: true }
+}, guarded(async ({ project, taskId }) => {
+  const found = await resolve(project);
+  return result(await client.request(`/api/projects/${found.id}/wechat/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' }));
+}));
+
+async function waitForWechatTask(projectId: string, taskId: string, timeoutMs: number): Promise<any> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const task = await client.request(`/api/projects/${projectId}/wechat/tasks/${encodeURIComponent(taskId)}`).then((value: any) => value.task);
+    if (['success', 'failed', 'cancelled', 'interrupted'].includes(task.status)) return task;
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+  throw new Error('等待远程任务超时；可稍后用 mini_wechat_task_status 继续查询');
+}
 
 async function main() {
   const transport = new StdioServerTransport();

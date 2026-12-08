@@ -45,7 +45,7 @@ MCP 通过环境变量连接后台：
 | 证据 | `mini_screenshot`、`mini_console`、`mini_network` |
 | Mock | `mini_mock_get`、`mini_mock_set` |
 | 测试 | `mini_test_list`、`mini_test_run`、`mini_test_reports`、`mini_test_report`、`mini_test_screenshot` |
-| 微信 CI | `mini_wechat_status`、`mini_wechat_preview_qr`、`mini_wechat_upload`、`mini_wechat_history` |
+| 微信 CI | `mini_wechat_status`、`mini_wechat_preview_qr`、`mini_wechat_upload`、`mini_wechat_history`、`mini_wechat_tasks`、`mini_wechat_task_status`、`mini_wechat_task_qrcode`、`mini_wechat_task_cancel` |
 
 所有工具返回结构化 JSON；失败返回 `isError: true` 和 `{ok:false,error:{code,message}}`，智能体可以据此继续修复。截图和二维码同时返回 MCP `image` 内容与本地文件路径。
 
@@ -57,7 +57,7 @@ MCP 通过环境变量连接后台：
 - “在 paidadada-jifen 里创建一桌，填昵称‘验收用户’，进入牌桌，给模拟牌友1 记 10 分，检查分数。”
 - “截一张当前牌桌的图，检查有没有运行时错误和失败请求。”
 - “运行 paidadada 核心流程回归测试，给我失败步骤和截图。”
-- “生成微信预览二维码（dry-run 即可）。”
+- “生成微信预览二维码（dry-run 即可）；真实操作前先问我确认口令。”
 - “把版本 0.1.0-test 上传为微信开发版本；先 dry-run。”
 - “搜索 pages/board/board 的代码，修复刚才发现的问题，然后重新跑回归测试。”
 
@@ -81,7 +81,9 @@ MCP 通过环境变量连接后台：
 ## 微信上传权限
 
 - 默认 dry-run，不访问微信服务器。
-- 真实调用需要同时满足：后台 `WXA_WECHAT_CI_ENABLE=1`、`<appid>.key` 私钥、工具参数 `real:true` 和 `confirm:true`。
+- 真实调用需要同时满足：后台 `WXA_WECHAT_CI_ENABLE=1`、管理端 `WXA_CONSOLE_TOKEN`、`WXA_WECHAT_CI_ALLOWED_APPIDS` 包含该 AppID、`<appid>.key` 私钥、工具参数 `real:true` 和 `confirm:true`，以及 `confirmToken` 与后台独立确认口令一致。
+- `confirmToken` 必须来自用户在对话中的明确提供；智能体不得猜测、复用或自行填写。不要用 `confirm:true` 代替确认口令。
+- 远程模式返回异步任务：`mini_wechat_upload` 后用 `mini_wechat_task_status` 查询；`mini_wechat_preview_qr` 会等待任务完成。
 - 只上传开发版本，不自动提交审核、不正式发布、不设置体验版。
-- 私钥只在后台进程内读取，不进入 Git、日志、截图、前端响应或 MCP 结果；MCP 只返回私钥指纹。
+- 私钥只在执行器进程内读取，不进入 Git、日志、截图、前端响应或 MCP 结果；MCP 只返回私钥指纹。
 - 请确认 AppID 已配置 IP 白名单，并在微信公众平台具备上传权限。

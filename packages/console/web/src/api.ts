@@ -70,6 +70,15 @@ export const api = {
   wechatUpload: (id: string, body: Record<string, unknown>) => request<any>(`/api/projects/${id}/wechat/upload`, {
     method: 'POST', body: JSON.stringify(body)
   }),
+  wechatTasks: (id: string, limit = 50) => request<{ tasks: any[] }>(`/api/projects/${id}/wechat/tasks?limit=${limit}`).then(result => result.tasks),
+  wechatTask: (id: string, taskId: string) => request<{ task: any }>(`/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}`).then(result => result.task),
+  wechatCancelTask: (id: string, taskId: string) => request<any>(`/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' }),
+  wechatTaskQrcodeUrl: (id: string, taskId: string) => {
+    const params = new URLSearchParams();
+    const auth = token();
+    if (auth) params.set('token', auth);
+    return `/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}/qrcode${params.size ? `?${params.toString()}` : ''}`;
+  },
   tests: (id: string) => request<{ scenarios: any[]; reports: any[] }>(`/api/projects/${id}/tests`),
   runTests: (id: string, scenario?: string) => request<{ report: any }>(`/api/projects/${id}/tests/run`, {
     method: 'POST', body: JSON.stringify({ scenario })

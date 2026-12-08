@@ -25,7 +25,7 @@ Codeg 已注册 `miniprogram-devops` MCP，优先直接调用工具，不需要�
 - 证据：`mini_screenshot`、`mini_console`、`mini_network`
 - Mock：`mini_mock_get`、`mini_mock_set`
 - 测试：`mini_test_list`、`mini_test_run`、`mini_test_reports`、`mini_test_report`、`mini_test_screenshot`
-- 微信：`mini_wechat_status`、`mini_wechat_preview_qr`、`mini_wechat_upload`、`mini_wechat_history`
+- 微信：`mini_wechat_status`、`mini_wechat_preview_qr`、`mini_wechat_upload`、`mini_wechat_history`、`mini_wechat_tasks`、`mini_wechat_task_status`、`mini_wechat_task_qrcode`、`mini_wechat_task_cancel`
 
 典型自然语言：“启动 paidadada-jifen，创建一桌，给模拟牌友1 记 10 分，检查分数并截图”。智能体应自动按 `mini_project_list` → `mini_project_preview` → `mini_page_action` → `mini_page_state` → `mini_screenshot` 的顺序调用。
 
@@ -150,6 +150,6 @@ CloudBase 默认完全本地 mock，不连接真实云；未配置的云函数�
 6. 重新编译/预览/测试，直到通过并生成报告。
 7. 需要独立审核时，把报告和截图交给另一个智能体。
 
-上传权限：默认 dry-run。真实 `mini_wechat_upload` 必须同时具备后台 `WXA_WECHAT_CI_ENABLE=1`、AppID 私钥、`real:true`、`confirm:true`；只上传开发版本，不提交审核、不正式发布。私钥不会进入工具参数或返回结果。
+上传权限：默认 dry-run。真实 `mini_wechat_upload` 必须同时具备后台 `WXA_WECHAT_CI_ENABLE=1`、管理端认证、AppID 白名单、私钥、`real:true`、`confirm:true`，以及用户明确提供的 `confirmToken`。不要猜测或复用确认口令，也不要拿 `confirm:true` 当授权。远程模式返回异步任务，用 `mini_wechat_task_status` 查询；只上传开发版本，不提交审核、不正式发布。私钥不会进入工具参数或返回结果。
 
 真实项目验收记录见 `docs/console.md`，MCP 说明见 `docs/mcp.md`。

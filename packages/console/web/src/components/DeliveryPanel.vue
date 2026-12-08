@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Upload, View } from '@element-plus/icons-vue';
 import { api } from '../api';
@@ -20,9 +20,16 @@ const uploadVisible = ref(false);
 const version = ref(defaultVersion());
 const desc = ref('wxa-runner 验收版本');
 const realUpload = ref(false);
+const confirmToken = ref('');
 const uploadResult = ref<any>(null);
 const progress = ref<any>(null);
-let progressTimer: number | undefined;
+const activeTask = ref<any>(null);
+const realReady = computed(() => Boolean(
+  status.value?.uploadEnabled &&
+  status.value?.keyConfigured &&
+  status.value?.confirmConfigured &&
+  status.value?.appidAllowed
+));
 
 function defaultVersion(): string {
   const now = new Date();
@@ -66,17 +73,29 @@ async function runTests() {
 
 async function previewQr() {
   loading.value = true;
+  activeTask.value = null;
   try {
     const result = await api.wechatPreview(props.project.id, {
       desc: desc.value,
       real: realPreview.value,
-      confirm: realPreview.value
+      confirm: realPreview.value,
+      confirmToken: realPreview.value ? confirmToken.value : undefined
     });
-    qr.value = result.qrcodeDataUrl;
-    qrVisible.value = true;
+    if (result.task) {
+      qr.value = '';
+      qrVisible.value = true;
+      activeTask.value = result.task;
+      progress.value = { message: '远程任务排队中', percent: 5 };
+      const task = await pollTask(result.task.id);
+      if (task.status !== 'success') throw new Error(task.error?.message || `远程任务 ${task.status}`);
+      qr.value = api.wechatTaskQrcodeUrl(props.project.id, task.id);
+      ElMessage.success('远程微信预览二维码已生成');
+    } else {
+      qr.value = result.qrcodeDataUrl;
+      qrVisible.value = true;
+      ElMessage[result.dryRun ? 'info' : 'success'](result.dryRun ? '已生成 dry-run 二维码，未调用微信服务器' : '微信预览二维码已生成');
+    }
     history.value = await api.wechatHistory(props.project.id);
-    if (result.dryRun) ElMessage.info('已生成 dry-run 二维码，未调用微信服务器');
-    else ElMessage.success('微信预览二维码已生成');
   } catch (error) {
     ElMessage.error((error as Error).message);
   } finally {
@@ -87,27 +106,62 @@ async function previewQr() {
 async function upload() {
   loading.value = true;
   progress.value = { message: '准备上传', percent: 0 };
-  progressTimer = window.setInterval(async () => {
-    progress.value = await api.wechatProgress(props.project.id).catch(() => progress.value);
-  }, 800);
+  activeTask.value = null;
   try {
-    uploadResult.value = await api.wechatUpload(props.project.id, {
+    const result = await api.wechatUpload(props.project.id, {
       version: version.value,
       desc: desc.value,
       real: realUpload.value,
-      confirm: realUpload.value
+      confirm: realUpload.value,
+      confirmToken: realUpload.value ? confirmToken.value : undefined
     });
+    uploadResult.value = result;
+    if (result.task) {
+      activeTask.value = result.task;
+      const task = await pollTask(result.task.id);
+      uploadResult.value = { ...result, task, status: task.status };
+      if (task.status === 'success') {
+        ElMessage.success('远程执行器已上传为微信开发版本（不等于体验版或正式发布）');
+      } else {
+        ElMessage.error(task.error?.message || `远程任务 ${task.status}`);
+      }
+    } else {
+      ElMessage[result.dryRun ? 'info' : 'success'](
+        result.dryRun ? 'dry-run 校验完成，未上传' : '已上传微信开发版本（未发布）'
+      );
+    }
     history.value = await api.wechatHistory(props.project.id);
-    ElMessage[uploadResult.value.dryRun ? 'info' : 'success'](
-      uploadResult.value.dryRun ? 'dry-run 校验完成，未上传' : '已上传微信开发版本（未发布）'
-    );
+    uploadVisible.value = false;
   } catch (error) {
     ElMessage.error((error as Error).message);
   } finally {
-    if (progressTimer) window.clearInterval(progressTimer);
-    progressTimer = undefined;
     loading.value = false;
   }
+}
+
+async function pollTask(taskId: string): Promise<any> {
+  const deadline = Date.now() + 10 * 60_000;
+  while (Date.now() < deadline) {
+    const task = await api.wechatTask(props.project.id, taskId);
+    activeTask.value = task;
+    progress.value = { message: task.progress?.message || task.status, percent: task.progress?.percent || 0 };
+    if (['success', 'failed', 'cancelled', 'interrupted'].includes(task.status)) return task;
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+  throw new Error('等待远程任务超时；任务可能仍在执行，请稍后刷新历史');
+}
+
+function showTaskQr(row: any) {
+  if (!row.taskId) return;
+  qr.value = api.wechatTaskQrcodeUrl(props.project.id, row.taskId);
+  qrVisible.value = true;
+}
+
+function statusType(status?: string): string {
+  if (status === 'success') return 'success';
+  if (status === 'failed' || status === 'interrupted') return 'danger';
+  if (status === 'cancelled') return 'info';
+  return 'warning';
 }
 
 function screenshotUrl(stepFile: string): string {
@@ -123,7 +177,7 @@ onMounted(load);
     <el-alert
       type="info"
       :closable="false"
-      title="测试由 Playwright 驱动真实页面；微信上传使用 miniprogram-ci。默认 dry-run，不会自动提交审核或发布。"
+      title="测试由 Playwright 驱动真实页面；微信 CI 只使用官方 miniprogram-ci。默认 dry-run，不会自动提交审核或发布。"
     />
 
     <div class="panel" style="margin-top: 14px">
@@ -181,6 +235,11 @@ onMounted(load);
       <div class="panel-body">
         <el-descriptions :column="3" border size="small">
           <el-descriptions-item label="AppID">{{ status?.appid || project.appid }}</el-descriptions-item>
+          <el-descriptions-item label="执行模式">
+            <el-tag :type="status?.mode === 'remote' ? 'warning' : (status?.mode === 'local' ? 'success' : 'info')" size="small">
+              {{ status?.mode || 'dry-run' }}{{ status?.configuredMode === 'remote' && status?.mode === 'dry-run' ? '（远程已配置，未启用）' : '' }}
+            </el-tag>
+          </el-descriptions-item>
           <el-descriptions-item label="上传私钥">
             <el-tag :type="status?.keyConfigured ? 'success' : 'info'" size="small">
               {{ status?.keyConfigured ? `已配置（${status.keyFingerprint}）` : '未配置' }}
@@ -188,15 +247,32 @@ onMounted(load);
           </el-descriptions-item>
           <el-descriptions-item label="真实 CI">
             <el-tag :type="status?.uploadEnabled ? 'warning' : 'info'" size="small">
-              {{ status?.uploadEnabled ? '已启用（仍需 confirm）' : 'dry-run' }}
+              {{ status?.uploadEnabled ? '已启用（仍需确认口令）' : 'dry-run' }}
             </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="AppID 白名单">
+            <el-tag :type="status?.appidAllowed ? 'success' : 'danger'" size="small">{{ status?.appidAllowed ? '允许' : '不允许' }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="确认口令">
+            <el-tag :type="status?.confirmConfigured ? 'success' : 'danger'" size="small">{{ status?.confirmConfigured ? '已配置' : '未配置' }}</el-tag>
           </el-descriptions-item>
         </el-descriptions>
 
+        <el-alert
+          v-if="status?.remote"
+          :type="status.remote.reachable ? 'success' : 'error'"
+          :closable="false"
+          style="margin-top: 10px"
+          :title="status.remote.reachable ? `远程执行器在线 · ${status.remote.url || ''}` : `远程执行器不可达：${status.remote.error || '未知错误'}`"
+          :description="status.remote.reachable ? `版本 ${status.remote.version || '—'} · 队列 ${status.remote.queue?.running || 0} 运行/${status.remote.queue?.pending || 0} 等待 · 远程真实上传${status.remote.uploadEnabled ? '已启用' : '未启用'}` : '预览、项目管理和测试不受影响；真实 CI 会暂时不可用。'"
+        />
+        <el-alert v-if="status?.projectError" type="error" :closable="false" :title="status.projectError" style="margin-top: 8px" />
+
         <div class="toolbar">
-          <el-checkbox v-model="realPreview" :disabled="!status?.keyConfigured || !status?.uploadEnabled">
-            真实调用微信（需要私钥与 IP 白名单）
+          <el-checkbox v-model="realPreview" :disabled="!realReady">
+            真实调用微信（需要私钥、IP 白名单和确认口令）
           </el-checkbox>
+          <el-input v-if="realPreview || realUpload" v-model="confirmToken" type="password" show-password placeholder="真实操作确认口令" style="width: 220px" />
           <el-button type="primary" :icon="View" :loading="loading" @click="previewQr">生成微信预览二维码</el-button>
           <el-button :icon="Upload" :loading="loading" @click="uploadVisible = true">上传开发版本</el-button>
         </div>
@@ -204,7 +280,7 @@ onMounted(load);
           v-if="realPreview"
           type="warning"
           :closable="false"
-          title="真实调用会使用 miniprogram-ci 与微信服务器交互；不会自动提交审核或正式发布。"
+          title="真实调用会通过本地或腾讯云执行器使用官方 miniprogram-ci；不会自动提交审核或正式发布。"
           style="margin-top: 8px"
         />
 
@@ -214,7 +290,7 @@ onMounted(load);
             <el-alert
               :type="uploadResult.dryRun ? 'info' : 'success'"
               :closable="false"
-              :title="uploadResult.dryRun ? 'dry-run 校验通过，未上传' : '已上传为开发版本（不等于正式发布）'"
+              :title="uploadResult.dryRun ? 'dry-run 校验通过，未上传' : (uploadResult.status && uploadResult.status !== 'success' ? `远程任务 ${uploadResult.status}` : '已上传为开发版本（不等于正式发布）')"
               :description="uploadResult.message"
             />
           </div>
@@ -225,15 +301,23 @@ onMounted(load);
           <el-table :data="history" size="small">
             <el-table-column prop="at" label="时间" width="180" />
             <el-table-column prop="action" label="动作" width="80" />
-            <el-table-column prop="mode" label="模式" width="80" />
+            <el-table-column prop="mode" label="模式" width="90" />
             <el-table-column prop="version" label="版本" width="130" />
-            <el-table-column prop="desc" label="描述" min-width="160" />
-            <el-table-column label="结果" width="80">
+            <el-table-column prop="desc" label="描述" min-width="140" />
+            <el-table-column label="状态" width="110">
               <template #default="{ row }">
-                <el-tag :type="row.ok ? 'success' : 'danger'" size="small">{{ row.ok ? '成功' : '失败' }}</el-tag>
+                <el-tag :type="row.status ? statusType(row.status) : (row.ok ? 'success' : 'danger')" size="small">
+                  {{ row.status || (row.ok ? '成功' : '失败') }}
+                </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="error" label="错误" min-width="160" show-overflow-tooltip />
+            <el-table-column label="二维码" width="80">
+              <template #default="{ row }">
+                <el-link v-if="row.qrcode && row.taskId" @click="showTaskQr(row)">查看</el-link>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="error" label="错误" min-width="140" show-overflow-tooltip />
           </el-table>
         </div>
       </div>
@@ -242,7 +326,7 @@ onMounted(load);
     <el-dialog v-model="qrVisible" title="微信预览二维码" width="400px">
       <div style="text-align: center">
         <img :src="qr" style="width: 300px; height: 300px" alt="微信预览二维码" />
-        <p class="muted">dry-run 二维码只用于流程验证，不能扫码体验；真实二维码需要配置私钥并显式确认。</p>
+        <p class="muted">dry-run 二维码只用于流程验证，不能扫码体验；远程预览二维码由腾讯云执行器通过官方 miniprogram-ci 生成。</p>
       </div>
     </el-dialog>
 
@@ -255,11 +339,14 @@ onMounted(load);
           <el-input v-model="desc" />
         </el-form-item>
         <el-form-item label="真实上传">
-          <el-switch v-model="realUpload" :disabled="!status?.keyConfigured || !status?.uploadEnabled" />
+          <el-switch v-model="realUpload" :disabled="!realReady" />
           <span class="muted" style="margin-left: 8px">上传到微信开发版本，不提交审核、不发布</span>
         </el-form-item>
+        <el-form-item v-if="realUpload" label="确认口令">
+          <el-input v-model="confirmToken" type="password" show-password placeholder="向管理员获取的真实操作确认口令" />
+        </el-form-item>
       </el-form>
-      <el-alert v-if="realUpload" type="warning" :closable="false" title="将调用 miniprogram-ci 上传；请确认已获得上传授权和 AppID 白名单。" />
+      <el-alert v-if="realUpload" type="warning" :closable="false" title="将调用官方 miniprogram-ci 上传；请确认已获得上传授权、AppID 白名单和 IP 白名单。成功也只代表开发版本。" />
       <template #footer>
         <el-button @click="uploadVisible = false">取消</el-button>
         <el-button type="primary" :loading="loading" @click="upload">开始上传</el-button>

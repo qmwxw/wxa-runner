@@ -4,6 +4,10 @@
     "module": "ESNext",
     "lib": ["ES2020", "DOM"],
     "moduleResolution": "node",
+    "baseUrl": ".",
+    "paths": {
+      "@open-wxa/wxa-ci-runner": ["packages/ci-runner/src/index.ts"]
+    },
     "resolveJsonModule": true,
     "allowJs": true,
     "strict": true,

@@ -1,6 +1,12 @@
+import path from 'path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@open-wxa/wxa-ci-runner': path.resolve(__dirname, 'packages/ci-runner/src/index.ts')
+    }
+  },
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',

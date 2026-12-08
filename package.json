@@ -21,6 +21,8 @@
     "docs:preview": "vitepress preview docs",
     "console:build": "pnpm --filter @open-wxa/wxa-console build",
     "console:start": "node packages/console/dist/cli.js",
+    "ci-runner:build": "pnpm --filter @open-wxa/wxa-ci-runner build",
+    "ci-runner:start": "node packages/ci-runner/dist/cli.js",
     "mcp:build": "pnpm --filter @open-wxa/wxa-mcp build",
     "mcp:register": "node scripts/register-miniprogram-mcp.mjs",
     "mcp:verify": "node scripts/verify-miniprogram-mcp.mjs"

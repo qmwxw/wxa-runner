@@ -81,6 +81,16 @@ export class ConsoleClient {
     return { buffer: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get('content-type') || 'image/png' };
   }
 
+  async wechatQrcode(project: string, taskId: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const params = new URLSearchParams();
+    if (this.token) params.set('token', this.token);
+    const response = await fetch(`${this.base}/api/projects/${encodeURIComponent(project)}/wechat/tasks/${encodeURIComponent(taskId)}/qrcode?${params.toString()}`, {
+      signal: AbortSignal.timeout(30000)
+    });
+    if (!response.ok) throw new ConsoleError(`微信二维码不可用：HTTP ${response.status}`, { code: 'E_WECHAT_QRCODE', status: response.status });
+    return { buffer: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get('content-type') || 'image/png' };
+  }
+
   async testScreenshot(project: string, reportId: string, name: string): Promise<{ buffer: Buffer; contentType: string }> {
     const params = new URLSearchParams();
     if (this.token) params.set('token', this.token);
