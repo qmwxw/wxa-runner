@@ -610,9 +610,13 @@ export const LOCAL_HOST_OF_ANY_ADDRESS = new Map([['0.0.0.0', '127.0.0.1'], ['::
 
 /** 开始监听，返回实际的端口。没指定端口时从 3000 起往后找空闲的，换了端口在终端提示 */
 export async function listen(server: http.Server, port: number | undefined, host: string, logger: Pick<Console, 'warn'>): Promise<number> {
+  // 只监听本机时固定绑定 IPv4 回环地址：Linux 上 localhost 常常同时解析到 ::1 和 127.0.0.1，
+  // listen('localhost') 只绑定其中一个（通常是 ::1），而 Node 的 fetch / http 连接时走 127.0.0.1，
+  // 结果服务已经启动却连不上。浏览器会同时尝试两个地址，绑定 IPv4 不影响访问
+  const bindHost = host === 'localhost' ? '127.0.0.1' : host;
   for (let candidate = port ?? DEFAULT_PORT; ; candidate++) {
     // macOS 允许本机地址和所有地址上各有一个进程占着同一端口，两个方向都能绑定成功，打开 localhost 会进到哪边说不准
-    const taken = (await takenOnLocalAddresses(candidate)) || !(await bind(server, candidate, host));
+    const taken = (await takenOnLocalAddresses(candidate)) || !(await bind(server, candidate, bindHost));
     if (!taken) {
       const actual = (server.address() as net.AddressInfo).port;
       if (port === undefined && actual !== DEFAULT_PORT) logger.warn(`[wxa-runner] 端口 ${DEFAULT_PORT} 已被占用，改用 ${actual}`);
