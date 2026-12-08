@@ -30,7 +30,7 @@ RUN pnpm build
 
 # 运行时只需要生产依赖；构建工具、Vue 等 devDependencies 不进入镜像
 FROM deps AS prod-deps
-RUN pnpm prune --prod
+RUN CI=true pnpm prune --prod --ignore-scripts
 
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
@@ -45,9 +45,7 @@ ENV WXA_VENDOR_DIR=/baselib
 # 不下载浏览器；playwright 只用于连接 browser-hub
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
-RUN groupadd --gid 1000 wxa \
-  && useradd --uid 1000 --gid 1000 --home-dir /data --shell /usr/sbin/nologin wxa \
-  && mkdir -p /data /data/home /tmp/wxa-console /baselib \
+RUN mkdir -p /data /data/home /tmp/wxa-console /baselib \
   && chown -R 1000:1000 /data /data/home /tmp/wxa-console
 
 WORKDIR /app
@@ -66,7 +64,17 @@ RUN rm -rf node_modules/.pnpm/@open-wxa+wxa-baselib* \
 # 避免启动项目时 chmod 失败
 RUN find node_modules/.pnpm -path '*miniprogram-compiler*/bin/linux/*' -type f -exec chmod +x {} \;
 
-USER wxa
+# 确保非 root 运行用户可以读取所有构建产物及依赖
+RUN chown -R 1000:1000 /app \
+  && chmod -R u+rX /app
+
+USER node
+
+# 构建时验证运行入口及前端产物
+RUN test -r /app/packages/console/dist/cli.js \
+  && test -r /app/packages/console/dist/project-worker.js \
+  && test -r /app/packages/console/dist/web/index.html \
+  && node --check /app/packages/console/dist/cli.js
 EXPOSE 3300
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3300/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

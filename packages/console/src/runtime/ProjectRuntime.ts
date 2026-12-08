@@ -1,4 +1,5 @@
 import { ChildProcess, fork } from 'child_process';
+import fs from 'fs';
 import path from 'path';
 import { EventEmitter } from 'events';
 import type {
@@ -54,6 +55,8 @@ export class ProjectRuntime extends EventEmitter {
 
   updateRecord(record: ProjectRecord): void {
     this.options.record = record;
+    // 记录里的 setupFile 可能刚新增/清除；重启前同步，否则 mock/setup 不会生效
+    this.options.setupFile = record.setupFile && fs.existsSync(record.setupFile) ? record.setupFile : null;
   }
 
   info(): ProjectRuntimeInfo {

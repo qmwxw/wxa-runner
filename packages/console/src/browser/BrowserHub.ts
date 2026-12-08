@@ -81,6 +81,21 @@ export class BrowserHub {
     return this.connecting;
   }
 
+  /**
+   * 远程浏览器访问本机用的地址。若是主机名，先解析成 IPv4：
+   * Chromium 的代理绕过规则只针对 IP 字面量，走主机名时会被代理当成外网请求而 502。
+   */
+  private async reachableHost(): Promise<string> {
+    const host = this.publicHost();
+    if (isIp(host)) return host;
+    try {
+      const { address } = await dns.lookup(host);
+      return address;
+    } catch {
+      return host;
+    }
+  }
+
   async session(projectId: string, port: number, pagePath?: string): Promise<DebugSession> {
     const existing = this.sessions.get(projectId);
     if (existing) {
@@ -88,7 +103,7 @@ export class BrowserHub {
       return existing;
     }
     const browser = await this.ensureBrowser();
-    const session = await DebugSession.create(browser, projectId, this.publicHost(), port);
+    const session = await DebugSession.create(browser, projectId, await this.reachableHost(), port);
     this.sessions.set(projectId, session);
     if (pagePath) await session.navigate(pagePath);
     return session;

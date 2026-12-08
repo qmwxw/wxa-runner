@@ -22,8 +22,9 @@ services:
       WXA_VENDOR_DIR: /baselib
       WXA_BROWSER_HUB_HOST: ${WXA_BROWSER_HUB_HOST:-browser-hub}
       WXA_BROWSER_HUB_PORT: ${WXA_BROWSER_HUB_PORT:-9222}
-      # browser-hub 访问本容器用的地址。默认用 compose 服务名；解析不到时改成容器在
-      # browser-hub-net 里的 IP，或设置 WXA_CDP_URL 直接指定 CDP 地址。
+      # browser-hub 访问本容器用的地址。可以是 compose 服务名（后台会自动解析成 IPv4，
+      # 避免浏览器经代理访问主机名时 502），也可显式填容器在 browser-hub-net 里的 IP；
+      # 或设置 WXA_CDP_URL 直接指定 CDP 地址。
       WXA_CDP_HOST: ${WXA_CDP_HOST:-miniprogram-preview}
       WXA_CDP_URL: ${WXA_CDP_URL:-}
       WXA_CONSOLE_TOKEN: ${WXA_CONSOLE_TOKEN:-}

@@ -125,6 +125,7 @@ curl http://NAS:3300/api/projects/<id>
 
 - 浏览器通过 **HTTP + 局域网 IP** 访问时不是安全上下文：Service Worker 不可用。设置 `WXA_TLS_CERT_FILE` / `WXA_TLS_KEY_FILE` 后，后台和项目都走 HTTPS，预览地址自动使用 https；使用受信任证书（不是自签名）时 Service Worker 可用。自签名证书只能加密传输，浏览器仍会拒绝注册 SW。
 - 调试截图和 console/network 需要 browser-hub 可达；不可达时预览仍然可用，调试面板会提示连接失败。
+- 若宿主机/宿主机网络强制走 HTTP 代理，浏览器访问主机名会被代理拦成 502。后台在连 browser-hub 前会把 `WXA_CDP_HOST` 解析成 IPv4，走 IP 字面量绕过代理；仍失败时可显式把 `WXA_CDP_HOST` 设成容器在 `browser-hub-net` 里的 IP。
 - 下载文件、摄像头/麦克风、专有音视频编解码依赖浏览器启动参数或编解码支持，公共浏览器不一定具备。
 - 一个项目一个端口；切换设备或修改 setup 会重启项目，页面状态会重置。
 - 只支持 `linux/amd64`（`miniprogram-compiler` 的 Linux 版本是 x86-64）。

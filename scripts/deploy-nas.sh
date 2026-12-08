@@ -95,17 +95,48 @@ else
 fi
 
 echo "等待健康检查…"
+HEALTH_JSON=""
 for i in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:3300/api/health" >/tmp/miniprogram-preview-health.json 2>/dev/null; then
-    echo "健康检查："
-    cat /tmp/miniprogram-preview-health.json
-    echo
-    echo "管理后台：http://<NAS-IP>:3300/"
-    echo "查看日志：docker logs -f miniprogram-preview"
-    exit 0
+  if HEALTH_JSON="$(curl -fsS "http://127.0.0.1:3300/api/health" 2>/dev/null)"; then
+    break
   fi
+  HEALTH_JSON=""
   sleep 2
 done
 
-echo "健康检查超时。请运行：docker logs --tail=100 miniprogram-preview"
-exit 1
+if [ -z "$HEALTH_JSON" ]; then
+  echo "健康检查超时。请运行：docker logs --tail=100 miniprogram-preview"
+  exit 1
+fi
+
+# 启动验收：后台可用、基础库可用为硬性条件；公共浏览器不可达只告警（预览仍可用）
+if ! python3 - "$HEALTH_JSON" <<'PY'
+import json, sys
+health = json.loads(sys.argv[1])
+print('健康检查：', json.dumps(health, ensure_ascii=False))
+problems = []
+warnings = []
+if not health.get('ok'):
+    problems.append('后台 /api/health 未返回 ok')
+base = health.get('baseLib') or {}
+if not base.get('available'):
+    problems.append('没有兼容的微信基础库（检查 BASELIB_DIR/*.wxvpkg 或解包）')
+browser = health.get('browser') or {}
+if not browser.get('ok'):
+    warnings.append('公共浏览器不可达：' + str(browser.get('error') or '未知原因') + '；预览仍可用，调试/截图将失败')
+for warn in warnings:
+    print('警告：' + warn)
+if problems:
+    for problem in problems:
+        print('失败：' + problem)
+    sys.exit(1)
+print('启动验收通过。')
+PY
+then
+  echo "启动验收未通过，请修复后重试：docker logs --tail=100 miniprogram-preview"
+  exit 1
+fi
+
+echo "管理后台：http://<NAS-IP>:3300/"
+echo "查看日志：docker logs -f miniprogram-preview"
+exit 0
