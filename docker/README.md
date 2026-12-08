@@ -64,10 +64,17 @@ docker logs -f miniprogram-preview
 ## 更新与回滚
 
 ```bash
+# 拉取最新代码并重建、启动、验收（在 NAS 的仓库目录执行）
+PULL=1 ./scripts/deploy-nas.sh
+# 只重启不重建：NO_BUILD=1 ./scripts/deploy-nas.sh
+
+# 也可直接用 compose
 docker compose -f docker/docker-compose.yml build --pull
 docker compose -f docker/docker-compose.yml up -d
 # 回滚：重新用上一个 tag 构建/启动，/data 卷保留项目配置
 ```
+
+`deploy-nas.sh` 会等待 `/api/health` 并做启动验收：后台 ok、基础库可用为硬性条件，公共浏览器不可达仅告警。若要让后台返回的预览地址可在局域网直接打开，设置 `WXA_CONSOLE_PUBLIC_HOST=<NAS-IP>`（留空则按访问 Host 推断）。
 
 项目配置在 `/data/projects.json`，后台 setup 在 `/data/setups/`。删除容器不会删除命名卷 `miniprogram-preview-data`。
 

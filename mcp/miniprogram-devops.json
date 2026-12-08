@@ -5,6 +5,6 @@
     "/projects/wxa-runner/packages/mcp/dist/index.js"
   ],
   "env": {
-    "WXA_CONSOLE_URL": "http://127.0.0.1:3300"
+    "WXA_CONSOLE_URL": "http://miniprogram-preview:3300"
   }
 }

@@ -22,8 +22,10 @@ WXA_CDP_HOST="${WXA_CDP_HOST:-miniprogram-preview}"
 WXA_BROWSER_HUB_HOST="${WXA_BROWSER_HUB_HOST:-browser-hub}"
 WXA_BROWSER_HUB_PORT="${WXA_BROWSER_HUB_PORT:-9222}"
 WXA_CONSOLE_TOKEN="${WXA_CONSOLE_TOKEN:-}"
+WXA_CONSOLE_PUBLIC_HOST="${WXA_CONSOLE_PUBLIC_HOST:-}"
 NO_BUILD="${NO_BUILD:-0}"
-export WORKSPACE_DIR BASELIB_DIR WECHAT_KEYS_DIR BROWSER_HUB_NETWORK WXA_CONSOLE_BIND
+PULL="${PULL:-0}"
+export WORKSPACE_DIR BASELIB_DIR WECHAT_KEYS_DIR BROWSER_HUB_NETWORK WXA_CONSOLE_BIND WXA_CONSOLE_PUBLIC_HOST
 
 command -v docker >/dev/null || { echo "缺少 docker，请先在 NAS 安装 Docker"; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo "缺少 docker compose v2"; exit 1; }
@@ -58,6 +60,7 @@ values = {
     'BASELIB_DIR': __import__('os').environ.get('BASELIB_DIR', '/vol1/1000/wxa-baselib'),
     'WECHAT_KEYS_DIR': __import__('os').environ.get('WECHAT_KEYS_DIR', '/vol1/1000/wxa-wechat-keys'),
     'WXA_CONSOLE_BIND': __import__('os').environ.get('WXA_CONSOLE_BIND', '0.0.0.0'),
+    'WXA_CONSOLE_PUBLIC_HOST': __import__('os').environ.get('WXA_CONSOLE_PUBLIC_HOST', ''),
     'BROWSER_HUB_NETWORK': __import__('os').environ.get('BROWSER_HUB_NETWORK', 'browser-hub-net'),
     'WXA_BROWSER_HUB_HOST': __import__('os').environ.get('WXA_BROWSER_HUB_HOST', 'browser-hub'),
     'WXA_BROWSER_HUB_PORT': __import__('os').environ.get('WXA_BROWSER_HUB_PORT', '9222'),
@@ -86,6 +89,16 @@ echo "工作区（只读）：$WORKSPACE_DIR"
 echo "基础库（只读）：$BASELIB_DIR"
 echo "微信私钥（只读）：$WECHAT_KEYS_DIR"
 echo "browser-hub：$WXA_BROWSER_HUB_HOST:$WXA_BROWSER_HUB_PORT；WXA_CDP_HOST=$WXA_CDP_HOST"
+if [ -n "$WXA_CONSOLE_PUBLIC_HOST" ]; then
+  echo "预览地址主机：$WXA_CONSOLE_PUBLIC_HOST（返回给用户的预览地址将使用它）"
+else
+  echo "预览地址主机：按访问 Host 推断；如需固定为局域网 IP，请设置 WXA_CONSOLE_PUBLIC_HOST=<NAS-IP>"
+fi
+
+if [ "$PULL" = "1" ]; then
+  echo "更新代码：git pull --ff-only"
+  git -C "$ROOT" pull --ff-only
+fi
 
 if [ "$NO_BUILD" = "1" ]; then
   docker compose -f docker/docker-compose.yml --env-file docker/.env up -d
