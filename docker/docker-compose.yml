@@ -1,0 +1,62 @@
+services:
+  miniprogram-preview:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: miniprogram-preview:0.1.0
+    container_name: miniprogram-preview
+    platform: linux/amd64
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "${WXA_CONSOLE_BIND:-0.0.0.0}:3300:3300"
+    environment:
+      NODE_ENV: production
+      WXA_CONSOLE_HOST: 0.0.0.0
+      WXA_CONSOLE_PORT: "3300"
+      WXA_CONSOLE_PROJECT_HOST: 0.0.0.0
+      WXA_CONSOLE_WORKSPACE: /workspace
+      WXA_CONSOLE_DATA_DIR: /data
+      WXA_CONSOLE_BASELIB_CACHE: /data/cache/baselib
+      WXA_VENDOR_DIR: /baselib
+      WXA_BROWSER_HUB_HOST: ${WXA_BROWSER_HUB_HOST:-browser-hub}
+      WXA_BROWSER_HUB_PORT: ${WXA_BROWSER_HUB_PORT:-9222}
+      # browser-hub 访问本容器用的地址。默认用 compose 服务名；解析不到时改成容器在
+      # browser-hub-net 里的 IP，或设置 WXA_CDP_URL 直接指定 CDP 地址。
+      WXA_CDP_HOST: ${WXA_CDP_HOST:-miniprogram-preview}
+      WXA_CDP_URL: ${WXA_CDP_URL:-}
+      WXA_CONSOLE_TOKEN: ${WXA_CONSOLE_TOKEN:-}
+    volumes:
+      # 工作区只读：项目源码和 project.config.json 由宿主机挂载，后台不会写入
+      - ${WORKSPACE_DIR:-/vol1/1000/miniprograms}:/workspace:ro
+      # 微信基础库由用户通过合法来源提供（WeappVendor/*.wxvpkg），不以镜像形式分发
+      - ${BASELIB_DIR:-/vol1/1000/wxa-baselib}:/baselib:ro
+      - miniprogram-preview-data:/data
+    tmpfs:
+      - /tmp/wxa-console:size=512m,mode=1777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      default:
+      browser-hub-net:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+networks:
+  browser-hub-net:
+    external: true
+    name: ${BROWSER_HUB_NETWORK:-browser-hub-net}
+
+volumes:
+  miniprogram-preview-data:

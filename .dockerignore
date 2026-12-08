@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.git
+.github
+.husky
+test-results
+**/test-results
+.wxa-console
+**/dist
+docs/.vitepress/dist
+*.log
+.DS_Store

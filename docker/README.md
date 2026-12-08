@@ -1,0 +1,83 @@
+# miniprogram-preview Docker 部署
+
+目标设备：飞牛 NAS / Intel N150 / linux-amd64。容器名 `miniprogram-preview`，默认端口 **3300**。
+
+## 前置条件
+
+1. Docker Engine + Docker Compose v2。
+2. 已存在的 `browser-hub-net` 网络和 `browser-hub` 容器（CDP 9222）。如果网络不存在：
+   ```bash
+   docker network create browser-hub-net
+   docker network connect browser-hub-net browser-hub
+   ```
+3. 一个只读的小程序工作区目录，例如 `/vol1/1000/miniprograms`。
+4. 合法来源的微信基础库目录，例如 `/vol1/1000/wxa-baselib`，里面至少有一个 `.wxvpkg`：
+   ```text
+   /vol1/1000/wxa-baselib/
+     3.7.0.wxvpkg
+   ```
+   **基础库不打进镜像。** 可以从已授权的微信开发者工具 `WeappVendor` 目录复制，或使用你们已确认授权的制品。
+
+## 启动
+
+```bash
+cp docker/.env.example docker/.env
+# 按实际情况修改 WORKSPACE_DIR、BASELIB_DIR、WXA_CDP_HOST 等
+docker compose -f docker/docker-compose.yml --env-file docker/.env up -d --build
+```
+
+检查：
+
+```bash
+docker compose -f docker/docker-compose.yml ps
+curl -s http://127.0.0.1:3300/api/health
+docker logs -f miniprogram-preview
+```
+
+健康检查会确认后台、基础库和公共浏览器状态。`baseLib.available=false` 时先检查 `BASELIB_DIR` 和 `WXA_VENDOR_DIR`。
+
+## 访问
+
+- 管理后台：`http://<NAS IP>:3300/`
+- 每个项目启动后由后台分配端口（默认 3400-3999），预览地址形如 `http://<NAS IP>:3400/`。
+- 如果启用了 `WXA_CONSOLE_TOKEN`，首次打开可以带 `?token=...`，前端会保存到 localStorage；API 调用带 `Authorization: Bearer ...`。
+
+## browser-hub 网络
+
+- 后台通过 Docker DNS 解析 `browser-hub`，再替换成 IP 访问 CDP（Chromium 拒绝域名 Host）。
+- `WXA_CDP_HOST` 是 **browser-hub 访问本容器**用的地址。默认 `miniprogram-preview`（compose 服务名）；如果 browser-hub 解析不到服务名，改成本容器在 `browser-hub-net` 上的实际 IP。
+- 后台只会在调试/截图时创建独立 browser context，关闭时只关闭自己的 context，不会关闭公共浏览器或其他标签页。
+
+## 只读工作区与数据
+
+| 挂载 | 模式 | 用途 |
+| --- | --- | --- |
+| `/workspace` | `ro` | 小程序项目，只读；后台不会修改源码 |
+| `/baselib` | `ro` | 用户提供的基础库 `.wxvpkg` |
+| `/data` | `rw` | 项目配置、后台生成的 setup、基础库解包缓存 |
+| `/tmp/wxa-console` | tmpfs | 编译临时文件 |
+
+`docker-compose.yml` 使用 `read_only: true` 根文件系统 + tmpfs；项目进程的临时文件都在 tmpfs 和 `/data` 下。
+
+## 更新与回滚
+
+```bash
+docker compose -f docker/docker-compose.yml build --pull
+docker compose -f docker/docker-compose.yml up -d
+# 回滚：重新用上一个 tag 构建/启动，/data 卷保留项目配置
+```
+
+项目配置在 `/data/projects.json`，后台 setup 在 `/data/setups/`。删除容器不会删除命名卷 `miniprogram-preview-data`。
+
+## 安全
+
+- 不要把 3300 和 CDP 9222 直接暴露到公网；至少加反向代理认证。
+- `WXA_CONSOLE_TOKEN` 建议在共享网络里启用。
+- 工作区只读，避免后台误改项目；如果确实需要写源码，应使用单独的开发容器，而不是放宽这里的挂载。
+- 云开发默认只在浏览器内存 mock；不要配置真实生产环境密钥。
+
+## 已知限制
+
+- 通过 `http://NAS-IP` 访问时不是安全上下文，Service Worker 不可用；管理后台的 Playwright 网络/console/截图不受影响，但查看器和 Network 面板里的 mock 地址需要受信任 HTTPS 或浏览器启动参数。
+- 下载文件、摄像头/麦克风、专有音视频编解码依赖浏览器能力；公共 browser-hub 不一定具备。
+- `miniprogram-compiler` 只支持 Linux x86-64，镜像固定 `linux/amd64`。
