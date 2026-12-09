@@ -106,3 +106,39 @@ export function ensureDirectories(config: CiRunnerConfig): void {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 }
+
+/**
+ * 启动前置检查：持久化目录和白名单必须对实际运行用户可写。
+ * 失败时直接给出 uid/gid、路径和修复方式，避免部署时只看到 EACCES 堆栈。
+ */
+export function assertRuntimeWritable(config: CiRunnerConfig): void {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const gid = typeof process.getgid === 'function' ? process.getgid() : null;
+  const identity = `uid=${uid ?? '?'} gid=${gid ?? '?'}`;
+  for (const dir of [config.tmpDir, config.keysDir, path.dirname(config.allowlistFile)]) {
+    const probe = path.join(dir, `.wxa-write-probe-${process.pid}-${Date.now()}`);
+    try {
+      const fd = fs.openSync(probe, 'wx', 0o600);
+      fs.closeSync(fd);
+      fs.rmSync(probe, { force: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code || 'UNKNOWN';
+      throw new Error(
+        `容器运行用户 ${identity} 无法写入 ${dir}（${code}）。` +
+        `请把宿主机该目录属主改为 ${uid ?? '?'}:${gid ?? '?'} 并保持 0700；重新运行腾讯云部署脚本会自动校正。` +
+        '不要使用 chmod 777 或 root 运行规避。'
+      );
+    }
+  }
+  if (fs.existsSync(config.allowlistFile)) {
+    try {
+      fs.accessSync(config.allowlistFile, fs.constants.R_OK | fs.constants.W_OK);
+    } catch {
+      throw new Error(
+        `容器运行用户 ${identity} 无法读写白名单文件 ${config.allowlistFile}。` +
+        '请只修正属主/权限，不要修改文件内容；重新运行部署脚本会自动校正。' +
+        '不要使用 chmod 777 或 root 运行规避。'
+      );
+    }
+  }
+}

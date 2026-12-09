@@ -56,13 +56,15 @@ curl -fsS http://100.97.35.0:8310/health
 ```
 /data/wechat-ci-runner/
   source/               Git 源码
-  keys/                 <appid>.key，UID 1000 可读写（仅管理员同步接口写入）
-  tmp/                  运行期临时文件，UID 1000 可写
-  config/allowlist.json 动态白名单，原子写入，UID 1000 可读写
+  keys/                 <appid>.key，运行用户（脚本自动识别，默认 UID 1000）可读写
+  tmp/                  运行期临时文件，运行用户可写
+  config/allowlist.json 动态白名单，原子写入，运行用户可读写
   .env                  CI_RUNNER_TOKEN、CI_ALLOW_REAL、CI_ALLOWED_APPIDS
   docker-compose.yml
   update.sh
 ```
+
+脚本会从新构建的镜像里探测实际运行 UID/GID，自动校正 `keys/`、`tmp/`、`config/` 的属主（目录 0700、私钥/白名单文件 0600），并在启动前用只读根文件系统 + 相同挂载/用户做写探测。不会修改私钥、Token、白名单文件内容，也不会使用 0777 或 root 运行。
 
 一键更新：
 
@@ -70,7 +72,27 @@ curl -fsS http://100.97.35.0:8310/health
 sudo /data/wechat-ci-runner/update.sh
 ```
 
-更新会保留 `.env`、`keys/`、`tmp/`、`config/`，重新拉取源码并重建镜像。
+更新会保留 `.env`、`keys/`、`tmp/`、`config/`，重新拉取源码并重建镜像。已安装的旧 `update.sh` 会先从源码切换到新版本；如果旧脚本没有自升级逻辑，首次请直接运行源码里的脚本：
+
+```bash
+sudo bash /data/wechat-ci-runner/source/packages/ci-runner/deploy/tencent-update.sh
+```
+
+### 升级失败诊断与回滚
+
+构建完成后、启动容器前会先做权限预检；预检失败不会替换正在运行的旧容器，并会恢复镜像标签和 compose 后退出。容器已经启动但健康检查失败时，脚本会输出 `docker compose ps`、容器状态/重启次数、过滤 Token 后的最近日志以及权限/白名单关键错误，并自动回滚到上一版本镜像（首次部署无历史镜像时停止容器，避免持续重启）。
+
+- 健康检查地址默认取 `.env` 的 `CI_BIND_IP:CI_PORT`，也可用 `CI_HEALTH_URL=...` 覆盖。
+- 回滚使用 `docker-compose.yml.prev` 与启动前记录的镜像 ID；回滚后仍不健康会保留该镜像 ID 供人工排查。
+- 不要通过 `chmod 777` 或把容器改成 root 来绕过 `EACCES`；重跑部署脚本即可按实际运行用户修正属主。
+- Summer 编译缓存在任务目录 `/app/tmp/<taskId>` 下；预检会实际创建/删除 `/app/tmp` 中的目录，覆盖同类只读/权限问题。
+
+Docker 权限集成测试默认跳过（`Codeg` 环境没有 Docker），在具备 Docker 的机器上执行：
+
+```bash
+docker pull node:22-bookworm-slim
+WXA_DOCKER_TESTS=1 pnpm vitest run tests/integration/ciRunnerDockerPermissions.test.ts
+```
 
 ### 从旧目录迁移
 
@@ -81,9 +103,7 @@ sudo docker compose -f /opt/wechat-ci-runner/docker-compose.yml down
 sudo mkdir -p /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp /data/wechat-ci-runner/config
 sudo install -o root -g root -m 600 /opt/wechat-ci-runner/.env /data/wechat-ci-runner/.env
 sudo cp -a /opt/wechat-ci-runner/keys/. /data/wechat-ci-runner/keys/
-sudo chown -R 1000:1000 /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp /data/wechat-ci-runner/config
-sudo chmod 700 /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp /data/wechat-ci-runner/config
-sudo find /data/wechat-ci-runner/keys -type f -name '*.key' -exec chmod 600 {} +
+# 下面的 install 脚本会自动探测镜像运行用户并修正 keys/tmp/config 属主，无需手工 chown。
 sudo git clone --branch develop https://github.com/qmwxw/wxa-runner.git /data/wechat-ci-runner/source
 sudo bash /data/wechat-ci-runner/source/packages/ci-runner/deploy/tencent-install.sh
 curl -fsS http://100.97.35.0:8310/health
@@ -106,7 +126,7 @@ sudo chown -R 1000:1000 /data/wechat-ci-runner/keys
 sudo chmod 700 /data/wechat-ci-runner/keys
 ```
 
-容器以 UID 1000 运行，目录 `1000:1000 700`，私钥文件 `600`；不要使用 `root:root 700`，否则非 root 容器无法读取。`keys/` 需要可写，因为管理员同步接口会原子替换私钥文件。不要把私钥提交 Git、写入日志/镜像，或在 NAS 额外保存副本。
+容器以镜像内的非 root 用户运行（官方 `node` 镜像默认 UID/GID 1000；部署脚本会自动探测），目录属主为该用户、权限 0700，私钥文件 600。不要改成 `root:root 700`，否则非 root 容器无法读取。`keys/` 需要可写，因为管理员同步接口会原子替换私钥文件。不要把私钥提交 Git、写入日志/镜像，或在 NAS 额外保存副本。需要手工安装私钥时，属主应使用脚本探测到的运行用户，可运行 `sudo /data/wechat-ci-runner/update.sh` 让脚本自动校正。
 
 ## NAS 增量配置
 

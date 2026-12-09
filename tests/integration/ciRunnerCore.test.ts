@@ -10,6 +10,7 @@ import {
   RateLimiter,
   TaskQueue,
   assertPackageTreeIsClean,
+  assertRuntimeWritable,
   buildUploadPackage,
   ensureDirectories,
   extractArchive,
@@ -159,6 +160,39 @@ describe('ci-runner 内存任务与安全', () => {
     expect(store.status('wxaaaaaaaaaaaaaaaa').keyConfigured).toBe(false);
     expect(store.status('wxaaaaaaaaaaaaaaaa').keyError).toMatch(/符号链接/);
     expect(() => store.require('wxffffffffffffffff')).toThrow(/白名单/);
+  });
+
+  it('启动时检查持久化目录可写，错误信息给出 uid 和修复方式', () => {
+    const dir = temp('ci-perm-');
+    const blocked = path.join(dir, 'not-a-directory');
+    fs.writeFileSync(blocked, 'x');
+    const config = loadConfig({
+      CI_RUNNER_TOKEN: 'runner-token-1234567890',
+      CI_TMP_DIR: blocked,
+      CI_KEYS_DIR: path.join(dir, 'keys'),
+      CI_ALLOWLIST_FILE: path.join(dir, 'config', 'allowlist.json')
+    });
+    expect(() => assertRuntimeWritable(config)).toThrow(/无法写入/);
+    expect(() => assertRuntimeWritable(config)).toThrow(/uid=\d+/);
+    expect(() => assertRuntimeWritable(config)).toThrow(/chmod 777 或 root/);
+  });
+
+  it('可写目录的启动探针不留临时文件，已有白名单可读写', () => {
+    const dir = temp('ci-perm-ok-');
+    const config = loadConfig({
+      CI_RUNNER_TOKEN: 'runner-token-1234567890',
+      CI_TMP_DIR: path.join(dir, 'tmp'),
+      CI_KEYS_DIR: path.join(dir, 'keys'),
+      CI_ALLOWLIST_FILE: path.join(dir, 'config', 'allowlist.json')
+    });
+    ensureDirectories(config);
+    const allowlist = '{"version":1,"appids":[],"revision":0}\n';
+    fs.writeFileSync(config.allowlistFile, allowlist, { mode: 0o600 });
+    expect(() => assertRuntimeWritable(config)).not.toThrow();
+    expect(fs.readFileSync(config.allowlistFile, 'utf8')).toBe(allowlist);
+    expect(fs.readdirSync(config.tmpDir)).toEqual([]);
+    expect(fs.readdirSync(config.keysDir)).toEqual([]);
+    expect(fs.readdirSync(path.dirname(config.allowlistFile))).toEqual(['allowlist.json']);
   });
 
   it('启动只清理旧临时目录，不恢复任何历史任务', async () => {

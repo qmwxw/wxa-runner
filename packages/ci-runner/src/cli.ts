@@ -1,6 +1,6 @@
 import { DEFAULT_ARCHIVE_LIMITS } from './archive';
 import { AllowlistStore } from './allowlist';
-import { ensureDirectories, loadConfig } from './config';
+import { assertRuntimeWritable, ensureDirectories, loadConfig } from './config';
 import { MiniprogramCiExecutor } from './executor';
 import { KeyStore } from './keys';
 import { Logger } from './logger';
@@ -10,6 +10,7 @@ import { createCiServer } from './server';
 async function main(): Promise<void> {
   const config = loadConfig();
   ensureDirectories(config);
+  assertRuntimeWritable(config);
   const logger = new Logger({ secrets: () => [config.token], keyDirs: [config.keysDir] });
   const allowlist = new AllowlistStore({
     file: config.allowlistFile,

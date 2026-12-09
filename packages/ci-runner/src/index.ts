@@ -1,7 +1,7 @@
 export * from './protocol';
 export { CiError, asCiError } from './errors';
 export { Logger } from './logger';
-export { loadConfig, ensureDirectories, readVersion, type CiRunnerConfig } from './config';
+export { loadConfig, ensureDirectories, assertRuntimeWritable, readVersion, type CiRunnerConfig } from './config';
 export { KeyStore, KEY_MAX_BYTES, privateKeyValidationError, keySha256, type KeyInstallOptions } from './keys';
 export { AllowlistStore, type AllowlistMode, type AllowlistStoreOptions } from './allowlist';
 export { TaskQueue } from './queue';
