@@ -42,5 +42,6 @@ temp/
 # Local tooling
 .claude/
 .wxa-console/
+.wxa-baselib/
 
 docs/research/

@@ -6,6 +6,7 @@ node_modules
 test-results
 **/test-results
 .wxa-console
+.wxa-baselib
 **/dist
 docs/.vitepress/dist
 *.log
