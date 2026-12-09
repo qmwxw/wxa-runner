@@ -292,6 +292,7 @@ export class CiService {
         projectPath: inputDir,
         privateKeyPath: key.path,
         qrcodePath: path.join(dir, 'qrcode.png'),
+        workDir: dir,
         onProgress
       });
       const result = await this.awaitWithTimeout(id, current, execution);

@@ -10,6 +10,8 @@ export interface CiExecutionRequest {
   projectPath: string;
   privateKeyPath: string;
   qrcodePath: string;
+  /** 可写的任务目录；miniprogram-ci 会按 cwd 创建编译缓存 */
+  workDir: string;
   onProgress: (percent: number, message: string) => void;
 }
 
@@ -33,7 +35,7 @@ export class MiniprogramCiExecutor implements CiExecutor {
   async preview(request: CiExecutionRequest): Promise<CiTaskResult> {
     fs.mkdirSync(path.dirname(request.qrcodePath), { recursive: true, mode: 0o700 });
     fs.rmSync(request.qrcodePath, { force: true });
-    const result = await ci.preview({
+    const result = await withWritableCwd(request.workDir, () => ci.preview({
       project: this.project(request),
       desc: request.task.desc || 'wxa-runner preview',
       version: request.task.version || 'preview',
@@ -41,7 +43,7 @@ export class MiniprogramCiExecutor implements CiExecutor {
       qrcodeFormat: 'image',
       qrcodeOutputDest: request.qrcodePath,
       onProgressUpdate: event => report(request, event)
-    });
+    }));
     if (!fs.existsSync(request.qrcodePath)) {
       throw new CiError('E_QRCODE_MISSING', 'miniprogram-ci 没有生成预览二维码图片', 502);
     }
@@ -58,13 +60,13 @@ export class MiniprogramCiExecutor implements CiExecutor {
   }
 
   async upload(request: CiExecutionRequest): Promise<CiTaskResult> {
-    const result = await ci.upload({
+    const result = await withWritableCwd(request.workDir, () => ci.upload({
       project: this.project(request),
       version: request.task.version || '',
       desc: request.task.desc || '',
       setting: { es6: true, minify: true, autoPrefixWXSS: true },
       onProgressUpdate: event => report(request, event)
-    });
+    }));
     const subPackageInfo = normalizeSubPackages(result?.subPackageInfo);
     const size = subPackageInfo?.reduce((sum, item) => sum + item.size, 0) || Number((result as unknown as { size?: number })?.size) || undefined;
     return {
@@ -80,6 +82,21 @@ export class MiniprogramCiExecutor implements CiExecutor {
 function report(request: CiExecutionRequest, event: unknown): void {
   const { percent, message } = parseProgress(event);
   request.onProgress(percent, message);
+}
+
+/**
+ * miniprogram-ci 的 Summer 编译器把缓存目录建在 cwd 下（md5 目录名），
+ * 容器根文件系统只读时会 EROFS。调用期间切到任务目录，结束后恢复。
+ * 执行器队列并发为 1，chdir 不会与其它任务交错。
+ */
+async function withWritableCwd<T>(dir: string, task: () => Promise<T>): Promise<T> {
+  const previous = process.cwd();
+  process.chdir(dir);
+  try {
+    return await task();
+  } finally {
+    process.chdir(previous);
+  }
 }
 
 export function parseProgress(event: unknown): { percent: number; message: string } {
