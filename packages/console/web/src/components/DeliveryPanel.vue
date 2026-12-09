@@ -23,9 +23,15 @@ const realUpload = ref(false);
 const uploadResult = ref<any>(null);
 const progress = ref<any>(null);
 const activeTask = ref<any>(null);
+const syncingKey = ref(false);
 const realReady = computed(() => Boolean(
   status.value?.uploadEnabled &&
   status.value?.keyConfigured &&
+  status.value?.appidAllowed
+));
+const keySyncReady = computed(() => Boolean(
+  status.value?.mode === 'remote' &&
+  status.value?.remote?.reachable &&
   status.value?.appidAllowed
 ));
 
@@ -53,6 +59,29 @@ async function requestRealAuthorization(
   }
   const authorization = await api.wechatAuthorize(props.project.id, { action, ...options });
   return authorization.id;
+}
+
+async function syncKey() {
+  if (!keySyncReady.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `将从项目 .key 目录读取 ${status.value?.appid || props.project.appid} 的上传私钥，通过 Tailscale 同步到腾讯云执行器。私钥不会返回浏览器、不会写入日志或历史，只显示指纹。`,
+      '同步上传私钥',
+      { type: 'warning', confirmButtonText: '确认同步', cancelButtonText: '取消', distinguishCancelAndClose: true }
+    );
+  } catch {
+    return;
+  }
+  syncingKey.value = true;
+  try {
+    const result = await api.wechatSyncKey(props.project.id);
+    ElMessage.success(`私钥已同步，指纹 ${result.keyFingerprint}`);
+    await load();
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    syncingKey.value = false;
+  }
 }
 
 async function load() {
@@ -273,6 +302,16 @@ onMounted(load);
             <el-tag :type="status?.keyConfigured ? 'success' : 'info'" size="small">
               {{ status?.keyConfigured ? `已配置（${status.keyFingerprint}）` : '未配置' }}
             </el-tag>
+            <el-button
+              v-if="keySyncReady"
+              size="small"
+              text
+              type="primary"
+              :loading="syncingKey"
+              @click="syncKey"
+            >
+              {{ status?.keyConfigured ? '重新同步' : '同步到执行器' }}
+            </el-button>
           </el-descriptions-item>
           <el-descriptions-item label="真实 CI">
             <el-tag :type="status?.uploadEnabled ? 'warning' : 'info'" size="small">

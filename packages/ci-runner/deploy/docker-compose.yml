@@ -32,8 +32,9 @@ services:
       CI_RATE_LIMIT_PER_MINUTE: ${CI_RATE_LIMIT_PER_MINUTE:-60}
       CI_TASK_RATE_LIMIT_PER_MINUTE: ${CI_TASK_RATE_LIMIT_PER_MINUTE:-10}
     volumes:
-      # 私钥只读挂载；文件名必须是 <appid>.key。不要把密钥目录放进 source/Git。
-      - ./keys:/app/keys:ro
+      # 仅容器 UID 1000 可写：既供 miniprogram-ci 读取，也供 NAS 工作台管理员同步私钥。
+      # 文件名固定 <appid>.key，权限 0600；不要把密钥目录放进 source/Git。
+      - ./keys:/app/keys
       - ./tmp:/app/tmp
     tmpfs:
       - /tmp:size=256m,mode=1777

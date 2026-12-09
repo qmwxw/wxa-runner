@@ -5,11 +5,13 @@ import * as ci from 'miniprogram-ci';
 import QRCode from 'qrcode';
 import {
   DEFAULT_ARCHIVE_LIMITS,
+  KEY_MAX_BYTES,
   RemoteCiClient,
   RemoteCiError,
   buildUploadPackage,
   isTerminalStatus,
   isValidAppId,
+  privateKeyValidationError,
   redactText,
   sanitizeActor,
   sanitizeDesc,
@@ -108,6 +110,14 @@ export interface WechatStatus {
   projectValid: boolean;
   projectError?: string;
   remote?: WechatRemoteStatus;
+}
+
+export interface WechatKeySyncResult {
+  ok: true;
+  appid: string;
+  keyFingerprint: string;
+  keyConfigured: true;
+  message: string;
 }
 
 export interface WechatCiOptions {
@@ -294,6 +304,70 @@ export class WechatCi {
       message: '工作台确认后签发一次性任务授权'
     });
     return this.publicAuthorization(authorization);
+  }
+
+  /**
+   * 管理员把项目 `.key/private.<appid>.key` 同步到腾讯云执行器。
+   * 私钥只在 NAS 内存中短暂存在，经 Tailscale 发送；不落库、不写日志、不返回前端。
+   */
+  async syncKey(
+    projectId: string,
+    context: { actor?: string | null; ip?: string } = {}
+  ): Promise<WechatKeySyncResult> {
+    const project = this.validateProject(projectId);
+    if (this.configuredMode() !== 'remote') {
+      throw new Error('只有 WXA_WECHAT_CI_MODE=remote 时才能同步私钥到腾讯云执行器');
+    }
+    this.assertStaticRealGates(project.appid);
+    const actor = sanitizeActor(context.actor);
+    let content: Buffer;
+    try {
+      content = this.readProjectKey(project.path, project.appid);
+    } catch (error) {
+      const message = this.publicError(error);
+      this.audit({
+        action: 'key:sync',
+        appid: project.appid,
+        projectId,
+        ip: context.ip,
+        actor,
+        ok: false,
+        message
+      });
+      throw new Error(`读取项目私钥失败：${message}`);
+    }
+    try {
+      const key = await this.remote().installKey(project.appid, content, actor || undefined);
+      if (!key.keyConfigured || !key.keyFingerprint) throw new Error('执行器没有确认私钥已安装');
+      this.audit({
+        action: 'key:sync',
+        appid: project.appid,
+        projectId,
+        ip: context.ip,
+        actor,
+        ok: true,
+        message: `私钥已同步到远程执行器，指纹 ${key.keyFingerprint}`
+      });
+      return {
+        ok: true,
+        appid: project.appid,
+        keyFingerprint: key.keyFingerprint,
+        keyConfigured: true,
+        message: '私钥已同步到腾讯云执行器；只返回指纹，不返回私钥内容'
+      };
+    } catch (error) {
+      const message = this.publicError(error);
+      this.audit({
+        action: 'key:sync',
+        appid: project.appid,
+        projectId,
+        ip: context.ip,
+        actor,
+        ok: false,
+        message
+      });
+      throw new Error(`同步私钥到远程执行器失败：${message}`);
+    }
   }
 
   async preview(projectId: string, options: WechatPreviewOptions = {}): Promise<Record<string, unknown>> {
@@ -768,6 +842,40 @@ export class WechatCi {
       desc: authorization.desc,
       expiresAt: authorization.expiresAt
     };
+  }
+
+  private readProjectKey(projectRoot: string, appid: string): Buffer {
+    const dir = path.join(projectRoot, '.key');
+    let dirStat: fs.Stats;
+    try {
+      dirStat = fs.lstatSync(dir);
+    } catch {
+      throw new Error(`没有找到 .key 目录；应为 .key/private.${appid}.key`);
+    }
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      throw new Error('.key 必须是项目根目录下的普通目录，不能是符号链接');
+    }
+    const candidates = [
+      path.join(dir, `private.${appid}.key`),
+      path.join(dir, `${appid}.key`)
+    ];
+    for (const file of candidates) {
+      let stat: fs.Stats;
+      try {
+        stat = fs.lstatSync(file);
+      } catch {
+        continue;
+      }
+      const relative = `.key/${path.basename(file)}`;
+      if (stat.isSymbolicLink()) throw new Error(`私钥不能是符号链接：${relative}`);
+      if (!stat.isFile()) continue;
+      if (stat.size > KEY_MAX_BYTES) throw new Error(`私钥超过 ${KEY_MAX_BYTES} 字节`);
+      const content = fs.readFileSync(file);
+      const invalid = privateKeyValidationError(content);
+      if (invalid) throw new Error(`${relative} 不可用：${invalid}`);
+      return content;
+    }
+    throw new Error(`没有找到项目私钥：.key/private.${appid}.key 或 .key/${appid}.key`);
   }
 
   private localKeyStatus(appid: string): { configured: boolean; fingerprint: string | null } {

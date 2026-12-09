@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -22,6 +23,7 @@ const APPID = 'wx1234567890abcdef';
 const OTHER_APPID = 'wx9999999999999999';
 const TOKEN = 'runner-token-1234567890';
 const FAKE_KEY = `-----BEGIN PRIVATE KEY-----\n${'A'.repeat(96)}\n-----END PRIVATE KEY-----\n`;
+const REAL_KEY = String(crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }));
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==',
   'base64'
@@ -165,6 +167,31 @@ describe('wechat-ci-runner HTTP 集成', () => {
     expect(qr.subarray(1, 4).toString()).toBe('PNG');
     expect(executor.seen[0].files).toContain('project.config.json');
     expect(fs.readdirSync(path.join(pkg.projectRoot, 'miniprogram'))).toContain('secret.key');
+  });
+
+  it('管理员安装私钥：认证、白名单、RSA 校验、符号链接和 0600 权限', async () => {
+    const { client, baseUrl, dataDir } = await startRunner({ executor: new FakeExecutor() });
+    const keyFile = path.join(dataDir, 'keys', `${OTHER_APPID}.key`);
+    fs.rmSync(keyFile, { force: true });
+    expect((await client.status(OTHER_APPID)).key?.keyConfigured).toBe(false);
+
+    const wrong = new RemoteCiClient({ baseUrl, token: 'wrong-token-1234567890' });
+    await expect(wrong.installKey(OTHER_APPID, Buffer.from(REAL_KEY))).rejects.toMatchObject({ status: 401 });
+    await expect(client.installKey('wx8888888888888888', Buffer.from(REAL_KEY))).rejects.toMatchObject({ status: 403, code: 'E_APPID_FORBIDDEN' });
+    await expect(client.installKey(OTHER_APPID, Buffer.from('not a key'))).rejects.toMatchObject({ status: 400, code: 'E_KEY_INVALID' });
+
+    const installed = await client.installKey(OTHER_APPID, Buffer.from(REAL_KEY), 'admin');
+    expect(installed.keyConfigured).toBe(true);
+    expect(installed.allowed).toBe(true);
+    expect(installed.keyFingerprint).toMatch(/^[0-9a-f]{12}$/);
+    expect(JSON.stringify(installed)).not.toContain('BEGIN');
+    expect(fs.statSync(keyFile).mode & 0o777).toBe(0o600);
+    expect(fs.readFileSync(keyFile, 'utf8')).toContain('BEGIN PRIVATE KEY');
+    expect((await client.status(OTHER_APPID)).key?.keyFingerprint).toBe(installed.keyFingerprint);
+
+    fs.rmSync(keyFile, { force: true });
+    fs.symlinkSync(path.join(dataDir, 'keys', `${APPID}.key`), keyFile);
+    await expect(client.installKey(OTHER_APPID, Buffer.from(REAL_KEY))).rejects.toMatchObject({ status: 409, code: 'E_KEY_INVALID' });
   });
 
   it('重复提交去重、force、AppID 不一致和非法包', async () => {

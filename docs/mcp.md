@@ -85,5 +85,5 @@ MCP 通过环境变量连接后台：
 - 真实预览/上传必须由管理员在 NAS 工作台弹窗确认，由服务端签发一次性授权；普通 MCP 请求无法获得授权，也不能用 `confirm:true` 绕过。
 - 远程任务由 NAS 记录，可用 `mini_wechat_history`、`mini_wechat_tasks`、`mini_wechat_task_status`、`mini_wechat_task_qrcode` 查询结果。
 - 只上传开发版本，不自动提交审核、不正式发布、不设置体验版。
-- 私钥只在执行器进程内读取，不进入 Git、日志、截图、前端响应或 MCP 结果；MCP 只返回私钥指纹。
+- 私钥只在 NAS 管理员同步时由服务端转发，或由执行器进程读取交给 miniprogram-ci；不进入 Git、日志、截图、前端响应或 MCP 结果，MCP 只返回私钥指纹。MCP 不提供同步私钥的工具。
 - 请确认 AppID 已配置 IP 白名单，并在微信公众平台具备上传权限。

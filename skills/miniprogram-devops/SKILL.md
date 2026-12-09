@@ -150,6 +150,6 @@ CloudBase 默认完全本地 mock，不连接真实云；未配置的云函数�
 6. 重新编译/预览/测试，直到通过并生成报告。
 7. 需要独立审核时，把报告和截图交给另一个智能体。
 
-上传权限：默认 dry-run。MCP 的 `mini_wechat_preview_qr` 和 `mini_wechat_upload` 不提供真实调用参数，只做流程校验。真实预览/上传必须由管理员在 NAS 工作台弹窗确认，由服务端签发一次性授权；智能体不能用 `confirm:true` 绕过。远程任务由 NAS 保存，可用 `mini_wechat_history` / `mini_wechat_tasks` / `mini_wechat_task_status` / `mini_wechat_task_qrcode` 查询；只上传开发版本，不提交审核、不正式发布。私钥不会进入工具参数或返回结果。
+上传权限：默认 dry-run。MCP 的 `mini_wechat_preview_qr` 和 `mini_wechat_upload` 不提供真实调用参数，只做流程校验。真实预览/上传必须由管理员在 NAS 工作台弹窗确认，由服务端签发一次性授权；智能体不能用 `confirm:true` 绕过。远程任务由 NAS 保存，可用 `mini_wechat_history` / `mini_wechat_tasks` / `mini_wechat_task_status` / `mini_wechat_task_qrcode` 查询；只上传开发版本，不提交审核、不正式发布。私钥不会进入工具参数或返回结果；MCP 也没有同步私钥的工具。
 
 真实项目验收记录见 `docs/console.md`，MCP 说明见 `docs/mcp.md`。

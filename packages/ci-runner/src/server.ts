@@ -6,6 +6,7 @@ import path from 'path';
 import type { AddressInfo } from 'net';
 import type { CiRunnerConfig } from './config';
 import { CiError, asCiError, badRequest, notFound, unauthorized } from './errors';
+import { KEY_MAX_BYTES } from './keys';
 import type { Logger } from './logger';
 import {
   CI_API_PREFIX,
@@ -13,7 +14,8 @@ import {
   CI_SERVICE_NAME,
   CI_SHA256_HEADER,
   type CiAction,
-  type CiHealthResponse
+  type CiHealthResponse,
+  type CiKeyInstallResponse
 } from './protocol';
 import { RateLimiter, sanitizeActor } from './security';
 import type { CiService } from './service';
@@ -34,6 +36,7 @@ export function createCiServer(options: CiServerOptions): CiServer {
   const { config, service, logger } = options;
   const generalLimiter = new RateLimiter(config.rateLimitPerMinute);
   const taskLimiter = new RateLimiter(config.taskRateLimitPerMinute);
+  const keyLimiter = new RateLimiter(10, 60_000);
   const startedAt = Date.now();
   const sockets = new Set<import('net').Socket>();
 
@@ -94,6 +97,12 @@ export function createCiServer(options: CiServerOptions): CiServer {
       sendJson(res, 200, await service.status(url.searchParams.get('appid') || undefined));
       return;
     }
+    const keyMatch = /^\/api\/v1\/keys\/(wx[0-9a-f]{16})$/i.exec(route);
+    if (keyMatch) {
+      if (method !== 'POST') throw notFound('接口不存在', 'E_ROUTE_NOT_FOUND');
+      await handleKeyInstall(req, res, keyMatch[1].toLowerCase(), ip);
+      return;
+    }
     if (route === `${CI_API_PREFIX}/tasks` && method === 'POST') {
       await handleSubmit(req, res, url, ip);
       return;
@@ -121,6 +130,37 @@ export function createCiServer(options: CiServerOptions): CiServer {
       return;
     }
     throw notFound('接口不存在', 'E_ROUTE_NOT_FOUND');
+  }
+
+  async function handleKeyInstall(req: IncomingMessage, res: ServerResponse, appid: string, ip: string): Promise<void> {
+    const limited = keyLimiter.check(ip);
+    if (!limited.allowed) {
+      res.setHeader('retry-after', String(limited.retryAfterSeconds));
+      throw new CiError('E_RATE_LIMITED', '私钥安装过于频繁，请稍后再试', 429);
+    }
+    const actor = sanitizeActor(req.headers[CI_OPERATOR_HEADER]);
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (contentLength && contentLength > KEY_MAX_BYTES) {
+      throw new CiError('E_KEY_TOO_LARGE', `私钥超过上限：${KEY_MAX_BYTES} 字节`, 413);
+    }
+    let content: Buffer;
+    try {
+      content = await receiveBody(req, KEY_MAX_BYTES);
+    } catch (error) {
+      if (error instanceof CiError && error.status === 413) res.setHeader('connection', 'close');
+      throw error;
+    }
+    if (!content.length) throw badRequest('私钥内容为空');
+    try {
+      const key = service.installKey(appid, content);
+      logger.info('远程私钥安装成功', { ip, actor, appid, keyFingerprint: key.keyFingerprint });
+      const payload: CiKeyInstallResponse = { ok: true, key };
+      sendJson(res, 200, payload);
+    } catch (error) {
+      const ciError = asCiError(error);
+      logger.warn('远程私钥安装失败', { ip, actor, appid, code: ciError.code, message: ciError.message });
+      throw ciError;
+    }
   }
 
   async function handleSubmit(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): Promise<void> {
@@ -265,6 +305,37 @@ function sendError(res: ServerResponse, error: CiError): void {
     return;
   }
   sendJson(res, error.status, { error: { code: error.code, message: error.message } });
+}
+
+/** 读取小请求体（私钥）；超过上限立即拒绝，不写盘。 */
+function receiveBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let done = false;
+    const fail = (error: Error): void => {
+      if (done) return;
+      done = true;
+      req.resume();
+      reject(error);
+    };
+    req.on('data', (chunk: Buffer) => {
+      if (done) return;
+      bytes += chunk.length;
+      if (bytes > maxBytes) {
+        fail(new CiError('E_KEY_TOO_LARGE', `私钥超过上限：${maxBytes} 字节`, 413));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('aborted', () => fail(new CiError('E_CLIENT_ABORTED', '请求连接中断', 400)));
+    req.on('error', error => fail(new CiError('E_UPLOAD_FAILED', `读取请求失败：${error.message}`, 400)));
+  });
 }
 
 /** 流式接收上传包，边写盘边计大小和 SHA-256；超过限制立即停止写盘。 */

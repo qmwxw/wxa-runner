@@ -95,6 +95,11 @@ export class CiService {
     };
   }
 
+  installKey(appid: string, content: Buffer): CiKeyStatus {
+    if (this.closed) throw new CiError('E_SHUTTING_DOWN', '执行器正在关闭', 503);
+    return this.options.keys.install(appid, content);
+  }
+
   async diskStatus(packageBytes = 0): Promise<CiDiskStatus> {
     const required = Math.max(this.options.config.minFreeDiskBytes, packageBytes * 2);
     try {

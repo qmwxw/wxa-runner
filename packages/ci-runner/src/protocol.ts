@@ -86,6 +86,11 @@ export interface CiKeyStatus {
   keyError?: string;
 }
 
+export interface CiKeyInstallResponse {
+  ok: true;
+  key: CiKeyStatus;
+}
+
 export interface CiQueueStatus {
   concurrency: 1;
   pending: number;

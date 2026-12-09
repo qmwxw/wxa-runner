@@ -1,9 +1,12 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { CiError } from './errors';
 import type { Logger } from './logger';
 import { isValidAppId, shortFingerprint } from './security';
 import type { CiKeyStatus } from './protocol';
+
+export const KEY_MAX_BYTES = 16 * 1024;
 
 export interface KeyInfo {
   path: string;
@@ -22,6 +25,58 @@ export class KeyStore {
     private readonly allowedAppids: string[],
     private readonly logger?: Logger
   ) {}
+
+  /**
+   * 管理员同步私钥时使用：只接受白名单 AppID 和合法 RSA PEM，
+   * 原子写入 keys/<appid>.key，权限固定 0600，返回状态只含指纹。
+   */
+  install(appid: string, content: Buffer): CiKeyStatus {
+    if (!isValidAppId(appid)) throw new CiError('E_APPID_INVALID', `AppID 不合法：${appid || '空'}`, 400);
+    if (!this.allowedAppids.length) {
+      throw new CiError('E_APPID_ALLOWLIST', '未配置 CI_ALLOWED_APPIDS，拒绝安装私钥', 403);
+    }
+    if (!this.allowedAppids.includes(appid)) {
+      throw new CiError('E_APPID_FORBIDDEN', `AppID 不在 CI_ALLOWED_APPIDS 白名单：${appid}`, 403);
+    }
+    const invalid = privateKeyValidationError(content);
+    if (invalid) throw new CiError('E_KEY_INVALID', invalid, 400);
+
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const file = this.keyFile(appid);
+    try {
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new CiError('E_KEY_INVALID', `${appid} 的私钥目标不能是符号链接或目录`, 409);
+      }
+    } catch (error) {
+      if (error instanceof CiError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw new CiError('E_KEY_WRITE', `无法检查 ${appid} 的私钥目标`, 500);
+      }
+    }
+
+    const temporary = path.join(this.dir, `.${appid}-${crypto.randomBytes(8).toString('hex')}.tmp`);
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(temporary, 'wx', 0o600);
+      fs.writeFileSync(fd, content);
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      fs.chmodSync(temporary, 0o600);
+      fs.renameSync(temporary, file);
+      fs.chmodSync(file, 0o600);
+    } catch (error) {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch { /* ignore */ }
+      }
+      fs.rmSync(temporary, { force: true });
+      this.logger?.warn('私钥写入失败', { appid, error: (error as Error).message });
+      throw new CiError('E_KEY_WRITE', `写入 ${appid} 的私钥失败`, 500);
+    }
+    this.logger?.info('私钥已安装', { appid, keyFingerprint: shortFingerprint(content) });
+    return this.status(appid);
+  }
 
   status(appid: string): CiKeyStatus {
     if (!isValidAppId(appid)) {
@@ -71,6 +126,23 @@ export class KeyStore {
 
   private keyFile(appid: string): string {
     return path.join(this.dir, `${appid}.key`);
+  }
+}
+
+/** 返回 null 表示是可用的 RSA 私钥；错误信息不包含密钥内容。 */
+export function privateKeyValidationError(content: Buffer): string | null {
+  if (content.length < 512 || content.length > KEY_MAX_BYTES) {
+    return `私钥大小必须在 512 到 ${KEY_MAX_BYTES} 字节之间`;
+  }
+  if (!looksLikePrivateKey(content)) return '私钥不是合法的 PEM 格式';
+  try {
+    const key = crypto.createPrivateKey(content);
+    if (key.asymmetricKeyType !== 'rsa') return '私钥必须是 RSA 密钥';
+    const modulusLength = key.asymmetricKeyDetails?.modulusLength || 0;
+    if (modulusLength < 2048) return 'RSA 私钥至少需要 2048 位';
+    return null;
+  } catch {
+    return '私钥不是合法的 RSA PEM 私钥';
   }
 }
 

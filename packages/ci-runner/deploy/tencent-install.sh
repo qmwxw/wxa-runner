@@ -41,7 +41,7 @@ if ! grep -Eq '^CI_RUNNER_TOKEN=.{16,}$' "$ENV_FILE"; then
   exit 1
 fi
 
-# 非 root 容器 UID 1000 必须能读写 tmp、只读访问 keys；目录 700，私钥文件 600。
+# 非 root 容器 UID 1000 必须能读写 tmp 和 keys（管理员同步私钥）；目录 700，私钥文件 600。
 chown -R 1000:1000 "$ROOT/keys" "$ROOT/tmp"
 find "$ROOT/keys" -type d -exec chmod 700 {} +
 find "$ROOT/keys" -type f -name '*.key' -exec chmod 600 {} +

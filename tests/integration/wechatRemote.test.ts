@@ -1,6 +1,9 @@
+import crypto from 'crypto';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
+import { AddressInfo } from 'net';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   CiService,
@@ -16,12 +19,14 @@ import {
 import { ProjectManager } from '../../packages/console/src/projects/ProjectManager';
 import { BrowserHub } from '../../packages/console/src/browser/BrowserHub';
 import { WechatCi } from '../../packages/console/src/wechat/WechatCi';
+import { createApp } from '../../packages/console/src/server/app';
 import { createProject, png } from '../helpers';
 
 const APPID = 'wx1234567890abcdef';
 const RUNNER_TOKEN = 'runner-token-1234567890';
 const CONSOLE_TOKEN = 'console-token-1234567890';
 const FAKE_KEY = `-----BEGIN PRIVATE KEY-----\n${'A'.repeat(96)}\n-----END PRIVATE KEY-----\n`;
+const REAL_KEY = String(crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }));
 const QR_PNG = png(32, 32);
 
 const temps: string[] = [];
@@ -72,7 +77,7 @@ function walk(root: string, dir: string): string[] {
   return result;
 }
 
-async function startRunner(executor: CiExecutor): Promise<string> {
+async function startRunner(executor: CiExecutor, options: { installKey?: boolean } = {}): Promise<{ baseUrl: string; dataDir: string }> {
   const dataDir = temp('nas-ci-data-');
   const config = loadConfig({
     CI_RUNNER_TOKEN: RUNNER_TOKEN,
@@ -86,7 +91,9 @@ async function startRunner(executor: CiExecutor): Promise<string> {
     CI_TASK_TIMEOUT_MS: '10000'
   });
   ensureDirectories(config);
-  fs.writeFileSync(path.join(config.keysDir, `${APPID}.key`), FAKE_KEY, { mode: 0o600 });
+  if (options.installKey !== false) {
+    fs.writeFileSync(path.join(config.keysDir, `${APPID}.key`), FAKE_KEY, { mode: 0o600 });
+  }
   const logger = new Logger({ secrets: () => [config.token], keyDirs: [config.keysDir], echo: false });
   const service = new CiService({
     config,
@@ -107,7 +114,7 @@ async function startRunner(executor: CiExecutor): Promise<string> {
     await service.stop();
     await server.close();
   });
-  return `http://127.0.0.1:${address.port}`;
+  return { baseUrl: `http://127.0.0.1:${address.port}`, dataDir };
 }
 
 function setupProject(): { manager: ProjectManager; projectId: string; dataDir: string; projectRoot: string } {
@@ -120,6 +127,7 @@ function setupProject(): { manager: ProjectManager; projectId: string; dataDir: 
     'miniprogram/pages/index/index.js': 'Page({});',
     'miniprogram/miniprogram_npm/demo/index.js': 'module.exports = 1;',
     'miniprogram/private.wx1234567890abcdef.key': FAKE_KEY,
+    '.key/private.wx1234567890abcdef.key': REAL_KEY,
     'miniprogram/.env': 'TOKEN=secret',
     'miniprogram/wxa.setup.js': 'module.exports = {};'
   });
@@ -162,7 +170,7 @@ async function waitTask(wechat: WechatCi, projectId: string, taskId: string, tim
 describe('NAS → 腾讯云 ci-runner 远程集成', () => {
   it('状态、预览、二维码、上传、历史和密钥隔离', async () => {
     const executor = new RecordingExecutor();
-    const baseUrl = await startRunner(executor);
+    const { baseUrl } = await startRunner(executor);
     const { manager, projectId, dataDir, projectRoot } = setupProject();
     try {
       const wechat = new WechatCi(manager, dataDir, { env: env(baseUrl) });
@@ -222,8 +230,64 @@ describe('NAS → 腾讯云 ci-runner 远程集成', () => {
     }
   });
 
+  it('工作台管理员同步私钥，只返回指纹且远端权限 0600', async () => {
+    const { baseUrl, dataDir: runnerData } = await startRunner(new RecordingExecutor(), { installKey: false });
+    const { manager, projectId, dataDir } = setupProject();
+    const wechat = new WechatCi(manager, dataDir, { env: env(baseUrl) });
+    const app = createApp({ manager, webDir: path.join(dataDir, 'no-web'), wechat });
+    const server = http.createServer(app);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      expect((await wechat.status(projectId)).keyConfigured).toBe(false);
+
+      const denied = await fetch(`${base}/api/projects/${projectId}/wechat/key/sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: true })
+      });
+      expect(denied.status).toBe(403);
+
+      const noConfirm = await fetch(`${base}/api/projects/${projectId}/wechat/key/sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-wxa-confirm-flow': 'admin-ui' },
+        body: JSON.stringify({ confirm: false })
+      });
+      expect(noConfirm.status).toBe(400);
+
+      const response = await fetch(`${base}/api/projects/${projectId}/wechat/key/sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-wxa-confirm-flow': 'admin-ui' },
+        body: JSON.stringify({ confirm: true })
+      });
+      expect(response.status).toBe(200);
+      const result = await response.json() as Record<string, any>;
+      expect(result.ok).toBe(true);
+      expect(result.appid).toBe(APPID);
+      expect(result.keyFingerprint).toMatch(/^[0-9a-f]{12}$/);
+      expect(JSON.stringify(result)).not.toContain('BEGIN');
+
+      const after = await wechat.status(projectId);
+      expect(after.keyConfigured).toBe(true);
+      expect(after.keyFingerprint).toBe(result.keyFingerprint);
+      const remoteKey = path.join(runnerData, 'keys', `${APPID}.key`);
+      expect(fs.statSync(remoteKey).mode & 0o777).toBe(0o600);
+      expect(fs.readFileSync(remoteKey, 'utf8')).toContain('BEGIN');
+
+      const auditDir = path.join(dataDir, 'wechat', 'audit');
+      const audit = fs.readdirSync(auditDir)
+        .map(file => fs.readFileSync(path.join(auditDir, file), 'utf8'))
+        .join('\n');
+      expect(audit).toContain('key:sync');
+      expect(audit).not.toContain('BEGIN PRIVATE KEY');
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await manager.shutdown();
+    }
+  });
+
   it('真实操作门禁：一次性授权、管理员确认、管理端认证、AppID 白名单和远程配置', async () => {
-    const baseUrl = await startRunner(new RecordingExecutor());
+    const { baseUrl } = await startRunner(new RecordingExecutor());
     const { manager, projectId, dataDir } = setupProject();
     try {
       const valid = new WechatCi(manager, dataDir, { env: env(baseUrl) });
@@ -262,8 +326,8 @@ describe('NAS → 腾讯云 ci-runner 远程集成', () => {
   });
 
   it('执行器重启后 NAS 将未完成任务标为 interrupted，不自动重传', async () => {
-    const firstRunner = await startRunner(new HangingExecutor());
-    const secondRunner = await startRunner(new RecordingExecutor());
+    const { baseUrl: firstRunner } = await startRunner(new HangingExecutor());
+    const { baseUrl: secondRunner } = await startRunner(new RecordingExecutor());
     const { manager, projectId, dataDir } = setupProject();
     try {
       const first = new WechatCi(manager, dataDir, { env: env(firstRunner) });

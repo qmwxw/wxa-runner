@@ -8,6 +8,8 @@ import {
   CI_SHA256_HEADER,
   type CiAction,
   type CiHealthResponse,
+  type CiKeyInstallResponse,
+  type CiKeyStatus,
   type CiRunnerStatus,
   type CiTask
 } from './protocol';
@@ -72,6 +74,18 @@ export class RemoteCiClient {
     return this.requestJson<CiRunnerStatus>('GET', `${CI_API_PREFIX}/status${query}`, { timeoutMs: 10_000 });
   }
 
+  /** 管理员同步私钥；请求体只发送一次，不写日志。返回状态只含指纹。 */
+  async installKey(appid: string, content: Buffer, actor?: string): Promise<CiKeyStatus> {
+    const headers: Record<string, string> = { 'content-type': 'application/x-pem-file' };
+    if (actor) headers[CI_OPERATOR_HEADER] = actor;
+    const response = await this.requestJson<CiKeyInstallResponse>(
+      'POST',
+      `${CI_API_PREFIX}/keys/${encodeURIComponent(appid)}`,
+      { headers, body: content, timeoutMs: 30_000 }
+    );
+    return response.key;
+  }
+
   async getTask(id: string): Promise<CiTask> {
     const response = await this.requestJson<{ task: CiTask }>('GET', `${CI_API_PREFIX}/tasks/${encodeURIComponent(id)}`);
     return response.task;
@@ -125,7 +139,7 @@ export class RemoteCiClient {
   private requestJson<T>(
     method: string,
     pathname: string,
-    options: { headers?: Record<string, string>; streamFile?: string; auth?: boolean; timeoutMs?: number } = {}
+    options: { headers?: Record<string, string>; streamFile?: string; body?: Buffer; auth?: boolean; timeoutMs?: number } = {}
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       const url = new URL(`${this.baseUrl}${pathname}`);
@@ -135,10 +149,12 @@ export class RemoteCiClient {
         ...options.headers
       };
       if (options.auth !== false) headers.authorization = `Bearer ${this.token}`;
-      let body: fs.ReadStream | undefined;
+      let stream: fs.ReadStream | undefined;
       if (options.streamFile) {
-        body = fs.createReadStream(options.streamFile);
-        body.on('error', error => reject(new RemoteCiError('E_CI_PACKAGE_READ', `读取上传包失败：${error.message}`, 500)));
+        stream = fs.createReadStream(options.streamFile);
+        stream.on('error', error => reject(new RemoteCiError('E_CI_PACKAGE_READ', `读取上传包失败：${error.message}`, 500)));
+      } else if (options.body) {
+        headers['content-length'] = String(options.body.length);
       } else if (method === 'POST' && !headers['content-type']) {
         headers['content-type'] = 'application/json';
         headers['content-length'] = '0';
@@ -170,7 +186,8 @@ export class RemoteCiClient {
         if (error instanceof RemoteCiError) reject(error);
         else reject(new RemoteCiError('E_CI_UNREACHABLE', `无法连接远程执行器（${this.baseUrl}）：${error.message}`, 503));
       });
-      if (body) body.pipe(request);
+      if (stream) stream.pipe(request);
+      else if (options.body) request.end(options.body);
       else request.end();
     });
   }

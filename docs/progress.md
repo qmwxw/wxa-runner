@@ -26,6 +26,7 @@ description: wxa-runner 恢复与三阶段开发的进度、架构、测试结�
 - 注册到 Claude、Claude-ali、Claude-olmx、Claude-codeg、Codex、Qoder、Qoder CN 的用户配置；Skill 软链接到各 skills 目录。
 - 固定回归场景 `tests/regression/paidadada.json`，17 步；报告和截图保存在 `/data/reports`。
 - 微信官方 CI：`miniprogram-ci` 预览二维码、上传开发版本、进度、历史、合法性检查；默认 dry-run，真实调用需要开关、私钥和管理员工作台一次性授权。
+- 腾讯云远程执行器：NAS 安全打包后经 Tailscale 提交任务；执行器单并发、内存任务、只上传开发版本。管理员可在工作台从项目 `.key` 显式同步私钥，执行器只返回指纹。
 - 可选 HTTPS：配置证书后后台和项目都走 HTTPS，为受信任证书下的 Service Worker 提供安全上下文。
 
 ## 架构

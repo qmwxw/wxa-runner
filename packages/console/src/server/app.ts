@@ -176,6 +176,15 @@ export function createApp({ token, webDir, manager, runner, wechat }: ConsoleApp
     });
   });
 
+  app.post('/api/projects/:id/wechat/key/sync', asyncHandler(async (req, res) => {
+    if (!wechat) throw httpError(503, '微信 CI 未启用');
+    if (String(req.headers['x-wxa-confirm-flow'] || '') !== 'admin-ui') {
+      throw httpError(403, '私钥同步只能由 NAS 工作台确认流程发起');
+    }
+    if (req.body?.confirm !== true) throw httpError(400, '同步私钥需要管理员确认');
+    res.json(await wechat.syncKey(req.params.id, { actor: requestActor(req), ip: req.ip }));
+  }));
+
   app.post('/api/projects/:id/wechat/preview', asyncHandler(async (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
     res.json(await wechat.preview(req.params.id, {

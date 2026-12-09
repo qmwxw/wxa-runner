@@ -3,7 +3,7 @@
 腾讯云上的微信官方 CI 执行器。NAS 管理后台（`miniprogram-preview`）负责项目、打包、历史、二维码和确认流程；本执行器只接收上传产物，用官方 `miniprogram-ci` 生成预览二维码或上传微信开发版本。
 
 - 只使用官方 `miniprogram-ci`，不实现微信上传协议、不调用非官方接口。
-- 私钥只放在腾讯云 `/data/wechat-ci-runner/keys/<appid>.key`，只读挂载，不返回给 NAS、前端、MCP 或日志。
+- 私钥落盘只在腾讯云 `/data/wechat-ci-runner/keys/<appid>.key`，不返回给前端、MCP 或日志。NAS 不额外保存副本；管理员可在工作台显式从项目 `.key` 同步到执行器，响应只含指纹。
 - 默认 `CI_ALLOW_REAL=0`；开启后仍需要 NAS 端 AppID 白名单、管理端认证和工作台一次性确认。
 - 任务状态只在内存中保留；单并发；重启后未完成任务不恢复、不自动重传，由 NAS 标记为中断/结果未知。
 - 上传历史、任务结果和预览二维码由 NAS 保存，执行器不建数据库、不写历史。
@@ -26,6 +26,7 @@ packages/ci-runner/
 | GET | `/health` | 存活检查，不返回密钥 |
 | GET | `/api/v1/health` | 队列、磁盘、密钥状态 |
 | GET | `/api/v1/status?appid=` | 同上，可带 AppID 的私钥指纹 |
+| POST | `/api/v1/keys/:appid` | 管理员同步 RSA 私钥（PEM body），只返回指纹 |
 | POST | `/api/v1/tasks?appid=&action=preview\|upload&version=&desc=&force=1` | 上传 `application/gzip` 包体 |
 | GET | `/api/v1/tasks/:id` | 运行期任务详情 |
 | GET | `/api/v1/tasks/:id/qrcode` | 预览二维码 PNG |
@@ -55,7 +56,7 @@ curl -fsS http://100.97.35.0:8310/health
 ```
 /data/wechat-ci-runner/
   source/               Git 源码
-  keys/                 <appid>.key，UID 1000 可读，只读挂载
+  keys/                 <appid>.key，UID 1000 可读写（仅管理员同步接口写入）
   tmp/                  运行期临时文件，UID 1000 可写
   .env                  CI_RUNNER_TOKEN、CI_ALLOW_REAL、CI_ALLOWED_APPIDS
   docker-compose.yml
@@ -91,6 +92,12 @@ curl -fsS http://100.97.35.0:8310/health
 
 ### 私钥配置
 
+推荐从 NAS 工作台同步：在项目「交付」页的“上传私钥”一栏点击“同步到执行器”，确认后 NAS 会读取项目 `.key/private.<appid>.key`（或 `.key/<appid>.key`），通过 Tailscale 调用 `POST /api/v1/keys/:appid`。执行器校验 RSA（至少 2048 位）后原子写入 `keys/<appid>.key`（0600），只返回 12 位指纹；私钥不会进入浏览器、日志、历史或 MCP 结果。
+
+该操作要求 NAS 处于 `remote` 模式、执行器可达、`CI_ALLOWED_APPIDS` 包含当前 AppID，并在工作台弹窗确认。NAS 审计只记录 `key:sync` 和指纹，不记录私钥内容。
+
+也可以手动安装：
+
 ```bash
 sudo install -o 1000 -g 1000 -m 600 /path/to/wx843ce596d3d7679f.key \
   /data/wechat-ci-runner/keys/wx843ce596d3d7679f.key
@@ -98,7 +105,7 @@ sudo chown -R 1000:1000 /data/wechat-ci-runner/keys
 sudo chmod 700 /data/wechat-ci-runner/keys
 ```
 
-容器以 UID 1000 运行，目录 `1000:1000 700`，私钥文件 `600`；不要使用 `root:root 700`，否则非 root 容器无法读取。不要 `cat` 私钥、不要提交 Git、不要放进 NAS 或镜像。
+容器以 UID 1000 运行，目录 `1000:1000 700`，私钥文件 `600`；不要使用 `root:root 700`，否则非 root 容器无法读取。`keys/` 需要可写，因为管理员同步接口会原子替换私钥文件。不要把私钥提交 Git、写入日志/镜像，或在 NAS 额外保存副本。
 
 ## NAS 增量配置
 

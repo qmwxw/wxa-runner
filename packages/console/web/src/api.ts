@@ -67,6 +67,13 @@ export const api = {
     request<{ authorization: { id: string; expiresAt: string } }>(`/api/projects/${id}/wechat/authorize`, {
       method: 'POST', headers: { 'x-wxa-confirm-flow': 'admin-ui' }, body: JSON.stringify(body)
     }).then(result => result.authorization),
+  wechatSyncKey: (id: string) => request<{
+    ok: boolean; appid: string; keyFingerprint: string; keyConfigured: boolean; message: string;
+  }>(`/api/projects/${id}/wechat/key/sync`, {
+    method: 'POST',
+    headers: { 'x-wxa-confirm-flow': 'admin-ui' },
+    body: JSON.stringify({ confirm: true })
+  }),
   wechatPreview: (id: string, body: Record<string, unknown>) => request<any>(`/api/projects/${id}/wechat/preview`, {
     method: 'POST', body: JSON.stringify(body)
   }),

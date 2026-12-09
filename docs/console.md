@@ -116,6 +116,7 @@ curl http://NAS:3300/api/projects/<id>
 | GET | `/api/projects/:id/tests/reports/:reportId` | 完整报告和失败详情 |
 | GET | `/api/projects/:id/tests/reports/:reportId/screenshots/:name` | 报告截图 |
 | GET | `/api/projects/:id/wechat/status` | AppID、私钥指纹、真实 CI 开关、项目合法性 |
+| POST | `/api/projects/:id/wechat/key/sync` | 管理员从项目 `.key` 同步私钥到远程执行器，只返回指纹（需 `x-wxa-confirm-flow: admin-ui` 和 `confirm:true`） |
 | POST | `/api/projects/:id/wechat/authorize` | 工作台确认后签发一次性任务授权（需 `x-wxa-confirm-flow: admin-ui`） |
 | POST | `/api/projects/:id/wechat/preview` | 生成预览二维码，默认 dry-run |
 | POST | `/api/projects/:id/wechat/upload` | 上传开发版本，默认 dry-run |
@@ -129,7 +130,7 @@ curl http://NAS:3300/api/projects/<id>
 支持两种真实执行方式，默认仍是 dry-run：
 
 - `local`：NAS 本机运行官方 `miniprogram-ci`，私钥放在 `WXA_WECHAT_KEY_DIR/<appid>.key`。
-- `remote`：NAS 只负责生成安全上传产物，任务交给腾讯云 `wechat-ci-runner`；私钥只在腾讯云 `/data/wechat-ci-runner/keys`，NAS 不保存真实私钥。远程任务历史、结果和二维码由 NAS 保存；执行器只保留运行期内存任务，重启后不恢复、不重传。部署见 `packages/ci-runner/README.md`。
+- `remote`：NAS 只负责生成安全上传产物，任务交给腾讯云 `wechat-ci-runner`；私钥落盘只在腾讯云 `/data/wechat-ci-runner/keys`，NAS 不额外保存副本。管理员可在工作台从项目 `.key` 显式同步到执行器，接口只返回指纹，私钥不会进入浏览器、日志、历史或 MCP。远程任务历史、结果和二维码由 NAS 保存；执行器只保留运行期内存任务，重启后不恢复、不重传。部署见 `packages/ci-runner/README.md`。
 
 真实操作门禁（缺一不可）：
 
@@ -139,9 +140,11 @@ curl http://NAS:3300/api/projects/<id>
 4. 用户在工作台弹窗中确认；
 5. 请求带 `confirm:true`，并携带 NAS 服务端签发的一次性授权；授权与 AppID/动作/版本/描述完全匹配、2 分钟内有效且只能使用一次。
 
+私钥同步不属于上传操作，但同样要求 `remote` 模式、执行器可达、AppID 白名单和管理端认证；只有带 `x-wxa-confirm-flow: admin-ui` 且管理员确认的请求才会读取项目 `.key` 并转发，响应只有指纹。
+
 任意 MCP 请求只传 `confirm:true` 没有一次性授权，无法绕过工作台确认。远程模式下页面会显示执行器连接、版本、队列、磁盘、远程私钥指纹和任务状态；远程不可达只影响真实 CI，不影响预览、项目管理、编译和自动化测试。上传成功只代表「微信开发版本」，不会自动提交审核、正式发布或设置体验版；预览二维码是手机临时预览，不是体验版。AppID 需要配置 IP 白名单并具备上传权限。
 
-操作审计写入 `<data>/wechat/audit/audit-YYYY-MM-DD.jsonl`，不记录 Token 或私钥内容。
+操作审计写入 `<data>/wechat/audit/audit-YYYY-MM-DD.jsonl`，不记录 Token 或私钥内容；私钥同步记录 `key:sync` 和指纹。
 
 ## 已知限制
 

@@ -2,7 +2,7 @@ export * from './protocol';
 export { CiError, asCiError } from './errors';
 export { Logger } from './logger';
 export { loadConfig, ensureDirectories, readVersion, type CiRunnerConfig } from './config';
-export { KeyStore } from './keys';
+export { KeyStore, KEY_MAX_BYTES, privateKeyValidationError } from './keys';
 export { TaskQueue } from './queue';
 export { CiService, type CiServiceOptions, type SubmitTaskInput, type SubmitTaskResult } from './service';
 export { MiniprogramCiExecutor, parseProgress, type CiExecutor, type CiExecutionRequest } from './executor';
