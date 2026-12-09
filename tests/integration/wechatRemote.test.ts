@@ -305,7 +305,7 @@ describe('NAS → 腾讯云 ci-runner 远程集成', () => {
       expect(matched.mode).toBe('remote');
 
       const noConsoleAuth = new WechatCi(manager, dataDir, { env: env(baseUrl, { WXA_CONSOLE_TOKEN: '' }) });
-      await expect(noConsoleAuth.preview(projectId, { real: true, confirm: true })).rejects.toThrow(/管理 API 未启用认证/);
+      await expect(noConsoleAuth.preview(projectId, { real: true, confirm: true })).rejects.toThrow(/一次性任务授权/);
 
       const noAllow = new WechatCi(manager, dataDir, { env: env(baseUrl, { WXA_WECHAT_CI_ALLOWED_APPIDS: '' }) });
       const noAllowStatus = await noAllow.status(projectId);

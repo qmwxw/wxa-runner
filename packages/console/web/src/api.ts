@@ -2,19 +2,9 @@ import type {
   ConsoleHealth, DebugState, DiscoveredProject, LogEntry, ProjectView
 } from '../../src/shared/types';
 
-const TOKEN_KEY = 'wxa-console-token';
-
-export function token(): string {
-  const fromUrl = new URLSearchParams(location.search).get('token');
-  if (fromUrl) localStorage.setItem(TOKEN_KEY, fromUrl);
-  return localStorage.getItem(TOKEN_KEY) || '';
-}
-
 async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers || {});
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  const auth = token();
-  if (auth) headers.set('authorization', `Bearer ${auth}`);
   const response = await fetch(url, { ...init, headers });
   if (response.status === 204) return undefined as T;
   const text = await response.text();
@@ -83,12 +73,8 @@ export const api = {
   }),
   wechatTasks: (id: string, limit = 50) => request<{ tasks: any[] }>(`/api/projects/${id}/wechat/tasks?limit=${limit}`).then(result => result.tasks),
   wechatTask: (id: string, taskId: string) => request<{ task: any }>(`/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}`).then(result => result.task),
-  wechatTaskQrcodeUrl: (id: string, taskId: string) => {
-    const params = new URLSearchParams();
-    const auth = token();
-    if (auth) params.set('token', auth);
-    return `/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}/qrcode${params.size ? `?${params.toString()}` : ''}`;
-  },
+  wechatTaskQrcodeUrl: (id: string, taskId: string) =>
+    `/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}/qrcode`,
   tests: (id: string) => request<{ scenarios: any[]; reports: any[] }>(`/api/projects/${id}/tests`),
   runTests: (id: string, scenario?: string) => request<{ report: any }>(`/api/projects/${id}/tests/run`, {
     method: 'POST', body: JSON.stringify({ scenario })
@@ -98,14 +84,9 @@ export const api = {
     const params = new URLSearchParams();
     if (path) params.set('path', path);
     if (fullPage) params.set('fullPage', '1');
-    const auth = token();
-    if (auth) params.set('token', auth);
     return `/api/projects/${id}/screenshot?${params.toString()}`;
   },
-  eventsUrl: (id: string) => {
-    const auth = token();
-    return `/api/projects/${id}/events${auth ? `?token=${encodeURIComponent(auth)}` : ''}`;
-  }
+  eventsUrl: (id: string) => `/api/projects/${id}/events`
 };
 
 function action(id: string, name: 'start' | 'stop' | 'restart'): Promise<ProjectView> {

@@ -51,7 +51,7 @@ defaults = {
     'WXA_BROWSER_HUB_PORT': '9222',
     'WXA_CDP_HOST': 'miniprogram-preview',
 }
-optional = ['WXA_CDP_URL', 'WXA_CONSOLE_TOKEN', 'WXA_WECHAT_CI_MODE', 'WXA_WECHAT_CI_ENABLE',
+optional = ['WXA_CDP_URL', 'WXA_WECHAT_CI_MODE', 'WXA_WECHAT_CI_ENABLE',
             'WXA_WECHAT_CI_REMOTE_URL', 'WXA_WECHAT_CI_REMOTE_TOKEN',
             'WXA_WECHAT_CI_ALLOWED_APPIDS', 'WXA_WECHAT_CI_REMOTE_TIMEOUT_MS']
 
@@ -86,7 +86,7 @@ import shlex, sys
 from pathlib import Path
 want = ['WORKSPACE_DIR','BASELIB_DIR','WECHAT_KEYS_DIR','WXA_CONSOLE_BIND','WXA_CONSOLE_PUBLIC_HOST',
         'WXA_CONSOLE_PORT_RANGE','BROWSER_HUB_NETWORK','WXA_BROWSER_HUB_HOST','WXA_BROWSER_HUB_PORT',
-        'WXA_CDP_HOST','WXA_CDP_URL','WXA_CONSOLE_TOKEN']
+        'WXA_CDP_HOST','WXA_CDP_URL']
 vals = {}
 for line in Path(sys.argv[1]).read_text().splitlines():
     if '=' in line and not line.lstrip().startswith('#'):

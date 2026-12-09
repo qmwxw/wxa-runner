@@ -55,6 +55,16 @@ describe.skipIf(!ready)('管理后台：多项目进程管理', () => {
     for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('无 Token 请求管理 API 直接可用', async () => {
+    const health = await fetch(`${base}/api/health`);
+    expect(health.status).toBe(200);
+    const projects = await fetch(`${base}/api/projects`);
+    expect(projects.status).toBe(200);
+    expect((await projects.json()).projects).toEqual([]);
+    const workspace = await fetch(`${base}/api/workspace`);
+    expect(workspace.status).toBe(200);
+  });
+
   it('发现、启动、读取页面、停止并清理项目进程', async () => {
     const discovered = await (await fetch(`${base}/api/projects/discover`, { method: 'POST' })).json();
     expect(discovered.projects).toHaveLength(1);

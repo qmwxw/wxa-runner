@@ -38,9 +38,8 @@ docker logs -f miniprogram-preview
 
 ## 访问
 
-- 管理后台：`http://<NAS IP>:3300/`
+- 管理后台：`http://<NAS IP>:3300/`（仅限内网，永久免登录；不要暴露到公网）
 - 每个项目启动后由后台分配端口（默认 3400-3419，可用 `WXA_CONSOLE_PORT_RANGE` 覆盖），预览地址形如 `http://<NAS IP>:3400/`。
-- 如果启用了 `WXA_CONSOLE_TOKEN`，首次打开可以带 `?token=...`，前端会保存到 localStorage；API 调用带 `Authorization: Bearer ...`。
 
 ## browser-hub 网络
 
@@ -83,7 +82,7 @@ docker compose -f docker/docker-compose.yml up -d
 - 固定回归场景在镜像内 `/app/tests/regression`，通过后台的「交付」页或 `/api/projects/:id/tests/run` 运行。
 - MCP 不部署在容器里；它在 Codeg 宿主机上运行 `packages/mcp/dist/index.js`。与容器同在 `browser-hub-net` 的智能体使用内部地址 `WXA_CONSOLE_URL=http://miniprogram-preview:3300`，从宿主机/局域网调用时用 `http://<NAS-IP>:3300`。注册见 `docs/mcp.md`。
 - 微信真实上传默认 dry-run。`WXA_WECHAT_CI_MODE=local` 时在本容器运行官方 miniprogram-ci；`remote` 时把安全打包产物交给腾讯云 `wechat-ci-runner`，NAS 不额外保存私钥副本。管理员可在工作台从项目 `.key` 显式同步到执行器，接口只返回指纹，私钥不进入浏览器、日志、历史或 MCP。
-- 真实操作需要 `WXA_WECHAT_CI_ENABLE=1`、管理端 `WXA_CONSOLE_TOKEN`、AppID 白名单，以及工作台弹窗确认后签发的一次性授权；只上传开发版本，不提交审核、不发布。
+- 真实操作需要 `WXA_WECHAT_CI_ENABLE=1`、AppID 白名单，以及工作台弹窗确认后签发的一次性授权；只上传开发版本，不提交审核、不发布。
 - 腾讯云执行器部署、私钥权限、验收命令见 `packages/ci-runner/README.md`。
 
 ## 可选 HTTPS（Service Worker）
@@ -105,8 +104,7 @@ services:
 
 ## 安全
 
-- 不要把 3300 和 CDP 9222 直接暴露到公网；至少加反向代理认证。
-- `WXA_CONSOLE_TOKEN` 建议在共享网络里启用。
+- 不要把 3300 和 CDP 9222 直接暴露到公网；3300 管理后台仅限家庭局域网使用，永久免登录。
 - 工作区只读，避免后台误改项目；如果确实需要写源码，应使用单独的开发容器，而不是放宽这里的挂载。
 - 云开发默认只在浏览器内存 mock；不要配置真实生产环境密钥。
 

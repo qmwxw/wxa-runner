@@ -779,13 +779,10 @@ export class WechatCi {
     });
   }
 
-  /** 真实操作的静态门禁：总开关 + 管理端认证 + AppID 白名单 + 远程配置。 */
+  /** 真实操作的静态门禁：总开关 + AppID 白名单 + 远程配置；一次性授权在 assertRealAllowed 中校验。 */
   private assertStaticRealGates(appid: string): void {
     if (!this.enabled()) {
       throw new Error('真实微信 CI 未启用：设置 WXA_WECHAT_CI_ENABLE=1 后再调用');
-    }
-    if (!this.env.WXA_CONSOLE_TOKEN) {
-      throw new Error('管理 API 未启用认证（WXA_CONSOLE_TOKEN 为空），拒绝执行真实上传/预览');
     }
     const allowed = this.allowedAppids();
     if (!allowed.length) throw new Error('未配置 WXA_WECHAT_CI_ALLOWED_APPIDS；真实操作必须显式限制 AppID');

@@ -37,11 +37,7 @@ Codeg 已注册 `miniprogram-devops` MCP，优先直接调用工具，不需要�
 
 ## 连接
 
-默认地址：`http://<miniprogram-preview 所在主机>:3300`。如果设置了 `WXA_CONSOLE_TOKEN`，请求要带：
-
-```bash
-curl -H "Authorization: Bearer $WXA_CONSOLE_TOKEN" ...
-```
+默认地址：`http://<miniprogram-preview 所在主机>:3300`。管理后台仅限内网使用，永久免登录，不需要 Token。
 
 先检查健康状态：
 

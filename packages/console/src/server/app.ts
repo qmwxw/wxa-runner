@@ -7,28 +7,24 @@ import type { ScenarioRunner } from '../testing/ScenarioRunner';
 import type { WechatCi } from '../wechat/WechatCi';
 
 export interface ConsoleAppOptions {
-  token?: string;
   webDir: string;
   manager: ProjectManager;
   runner?: ScenarioRunner;
   wechat?: WechatCi;
 }
 
-export function createApp({ token, webDir, manager, runner, wechat }: ConsoleAppOptions): express.Express {
+export function createApp({ webDir, manager, runner, wechat }: ConsoleAppOptions): express.Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', true);
   app.use(express.json({ limit: '2mb' }));
 
+  // 仅限内网部署：管理后台不校验登录态。真实微信操作仍由工作台一次性授权保护。
   app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-wxa-actor, x-wxa-confirm-flow');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
     if (req.method === 'OPTIONS') return res.status(204).end();
-    if (!token || req.path === '/health') return next();
-    const header = req.headers.authorization || '';
-    const supplied = header.startsWith('Bearer ') ? header.slice(7) : String(req.query.token || '');
-    if (supplied !== token) return res.status(401).json({ error: '需要有效的 WXA_CONSOLE_TOKEN' });
     next();
   });
 

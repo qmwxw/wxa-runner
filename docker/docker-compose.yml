@@ -29,9 +29,9 @@ services:
       # 或设置 WXA_CDP_URL 直接指定 CDP 地址。
       WXA_CDP_HOST: ${WXA_CDP_HOST:-miniprogram-preview}
       WXA_CDP_URL: ${WXA_CDP_URL:-}
-      WXA_CONSOLE_TOKEN: ${WXA_CONSOLE_TOKEN:-}
+      # 3300 管理后台仅限内网使用，不再校验 WXA_CONSOLE_TOKEN。
       # 微信 CI：local 保留本机 miniprogram-ci，remote 把打包产物交给腾讯云执行器。
-      # 默认 dry-run；真实操作需要工作台一次性确认、AppID 白名单和管理端 Token。
+      # 默认 dry-run；真实操作需要工作台一次性确认、AppID 白名单和私钥。
       WXA_WECHAT_CI_MODE: ${WXA_WECHAT_CI_MODE:-local}
       WXA_WECHAT_CI_ENABLE: ${WXA_WECHAT_CI_ENABLE:-}
       WXA_WECHAT_CI_REMOTE_URL: ${WXA_WECHAT_CI_REMOTE_URL:-}

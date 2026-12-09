@@ -26,7 +26,7 @@ function portRange(): { start: number; end: number } {
   return { start: 3400, end: 3419 };
 }
 
-function defaults(): { host: string; port: number; dataDir: string; workspace: string[]; token?: string } {
+function defaults(): { host: string; port: number; dataDir: string; workspace: string[] } {
   const host = arg('host') || process.env.WXA_CONSOLE_HOST || '0.0.0.0';
   const port = Number(arg('port') || process.env.WXA_CONSOLE_PORT || 3300);
   const dataDir = path.resolve(arg('data') || process.env.WXA_CONSOLE_DATA_DIR || (fs.existsSync('/data') ? '/data' : path.join(process.cwd(), '.wxa-console')));
@@ -36,7 +36,7 @@ function defaults(): { host: string; port: number; dataDir: string; workspace: s
     : fs.existsSync('/workspace')
       ? workspaceRoots()
       : [process.cwd()];
-  return { host, port, dataDir, workspace: workspace.length ? workspace : [process.cwd()], token: arg('token') || process.env.WXA_CONSOLE_TOKEN };
+  return { host, port, dataDir, workspace: workspace.length ? workspace : [process.cwd()] };
 }
 
 async function main(): Promise<void> {
@@ -60,7 +60,7 @@ async function main(): Promise<void> {
   const scenarioDir = path.resolve(process.env.WXA_CONSOLE_SCENARIO_DIR || path.join(__dirname, '../../..', 'tests/regression'));
   const runner = new ScenarioRunner(manager, browser, options.dataDir, scenarioDir);
   const wechat = new WechatCi(manager, options.dataDir);
-  const app = createApp({ manager, webDir: path.join(__dirname, 'web'), token: options.token, runner, wechat });
+  const app = createApp({ manager, webDir: path.join(__dirname, 'web'), runner, wechat });
   const tls = process.env.WXA_TLS_CERT_FILE && process.env.WXA_TLS_KEY_FILE
     ? { cert: fs.readFileSync(process.env.WXA_TLS_CERT_FILE), key: fs.readFileSync(process.env.WXA_TLS_KEY_FILE) }
     : null;
@@ -81,7 +81,7 @@ async function main(): Promise<void> {
   console.log(`  基础库    ${baseLibCacheDir}`);
   console.log(`  端口范围  ${projectPorts.start}-${projectPorts.end}`);
   console.log(`  浏览器    ${(await browser.health()).endpoint || '未连接'}（按需连接，不会关闭公共浏览器）`);
-  if (options.token) console.log('  API 认证  已启用 WXA_CONSOLE_TOKEN');
+  console.log('  访问控制  内网免登录（请勿暴露到公网）');
   console.log('');
 
   await manager.initialize();

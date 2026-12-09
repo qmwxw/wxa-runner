@@ -134,9 +134,8 @@ WXA_WECHAT_CI_ALLOWED_APPIDS=wx843ce596d3d7679f
 1. 腾讯云 `CI_ALLOW_REAL=1`，且私钥就位；
 2. NAS `WXA_WECHAT_CI_ENABLE=1`；
 3. NAS 配置 `WXA_WECHAT_CI_ALLOWED_APPIDS` 且包含当前 AppID；
-4. NAS 管理 API 已启用 `WXA_CONSOLE_TOKEN`；
-5. 用户在工作台弹窗中确认；
-6. NAS 服务端签发的一次性授权与 AppID/动作/版本/描述完全匹配、未过期且未使用。
+4. 用户在工作台弹窗中确认；
+5. NAS 服务端签发的一次性授权与 AppID/动作/版本/描述完全匹配、未过期且未使用。
 
 MCP 工具只能做 dry-run 和查询；即使传 `confirm:true` 也没有一次性授权，不能绕过工作台确认。授权 2 分钟有效、单次使用、绑定操作内容。
 

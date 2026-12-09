@@ -57,7 +57,6 @@ docker compose -f docker/docker-compose.yml up -d --build
 | `WXA_CONSOLE_DATA_DIR` | `/data` 或 `./.wxa-console` | 配置和缓存目录 |
 | `WXA_CONSOLE_BASELIB_CACHE` | `<data>/cache/baselib` | 基础库解包缓存 |
 | `WXA_CONSOLE_PROJECT_HOST` | `0.0.0.0` | 各项目开发服务器的监听地址 |
-| `WXA_CONSOLE_TOKEN` | 空 | 设置后 `/api/*` 需要 `Authorization: Bearer <token>` |
 | `WXA_CONSOLE_PUBLIC_HOST` | 请求 Host（compose 默认 `10.0.0.248`） | 生成预览地址时使用的主机名/IP；用于让返回的预览链接是 NAS 地址而非 Docker 内网地址 |
 | `WXA_CONSOLE_PORT_RANGE` | `3400-3419` | 项目端口分配范围，需与 Docker 发布的预览端口段一致 |
 | `WXA_CONSOLE_SCENARIO_DIR` | `tests/regression` | 固定回归测试场景目录 |
@@ -135,16 +134,15 @@ curl http://NAS:3300/api/projects/<id>
 真实操作门禁（缺一不可）：
 
 1. `WXA_WECHAT_CI_ENABLE=1`；
-2. 管理端启用 `WXA_CONSOLE_TOKEN`；
-3. `WXA_WECHAT_CI_ALLOWED_APPIDS` 包含当前 AppID；
-4. 用户在工作台弹窗中确认；
-5. 请求带 `confirm:true`，并携带 NAS 服务端签发的一次性授权；授权与 AppID/动作/版本/描述完全匹配、2 分钟内有效且只能使用一次。
+2. `WXA_WECHAT_CI_ALLOWED_APPIDS` 包含当前 AppID；
+3. 用户在工作台弹窗中确认；
+4. 请求带 `confirm:true`，并携带 NAS 服务端签发的一次性授权；授权与 AppID/动作/版本/描述完全匹配、2 分钟内有效且只能使用一次。
 
-私钥同步不属于上传操作，但同样要求 `remote` 模式、执行器可达、AppID 白名单和管理端认证；只有带 `x-wxa-confirm-flow: admin-ui` 且管理员确认的请求才会读取项目 `.key` 并转发，响应只有指纹。
+私钥同步不属于上传操作，但同样要求 `remote` 模式、执行器可达和 AppID 白名单；只有带 `x-wxa-confirm-flow: admin-ui` 且管理员确认的请求才会读取项目 `.key` 并转发，响应只有指纹。
 
 任意 MCP 请求只传 `confirm:true` 没有一次性授权，无法绕过工作台确认。远程模式下页面会显示执行器连接、版本、队列、磁盘、远程私钥指纹和任务状态；远程不可达只影响真实 CI，不影响预览、项目管理、编译和自动化测试。上传成功只代表「微信开发版本」，不会自动提交审核、正式发布或设置体验版；预览二维码是手机临时预览，不是体验版。AppID 需要配置 IP 白名单并具备上传权限。
 
-操作审计写入 `<data>/wechat/audit/audit-YYYY-MM-DD.jsonl`，不记录 Token 或私钥内容；私钥同步记录 `key:sync` 和指纹。
+操作审计写入 `<data>/wechat/audit/audit-YYYY-MM-DD.jsonl`，不记录远程 Token 或私钥内容；私钥同步记录 `key:sync` 和指纹。
 
 ## 已知限制
 
