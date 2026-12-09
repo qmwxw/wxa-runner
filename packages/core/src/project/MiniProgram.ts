@@ -82,6 +82,42 @@ export class MiniProgram {
     return readStyleSetting(readJsonFile(path.join(this.projectPath, 'project.config.json'))?.setting);
   }
 
+  /** 开启的编译插件名，如 typescript、less、sass */
+  get compilerPlugins(): string[] {
+    const setting = readJsonFile(path.join(this.projectPath, 'project.config.json'))?.setting;
+    const plugins = Array.isArray(setting?.useCompilerPlugins) ? setting.useCompilerPlugins : [];
+    return plugins
+      .map((item: unknown) => (Array.isArray(item) ? item[0] : item))
+      .filter((name: unknown): name is string => typeof name === 'string');
+  }
+
+  get typescriptEnabled(): boolean {
+    return this.compilerPlugins.includes('typescript');
+  }
+
+  /**
+   * 逻辑层脚本模块，id 统一为 .js。
+   * 开启 typescript 插件时，.ts 编译成同名 .js；同一路径同时存在 .js 和 .ts 时以 .ts 为准。
+   */
+  listScripts(): string[] {
+    const ids = new Set(this.listFiles(['.js']));
+    if (this.typescriptEnabled) {
+      for (const file of this.listFiles(['.ts'])) {
+        if (!file.endsWith('.d.ts')) ids.add(file.slice(0, -3) + '.js');
+      }
+    }
+    return [...ids].sort();
+  }
+
+  /** 模块的源文件：开启 typescript 插件且存在同名 .ts 时返回 .ts */
+  scriptSource(id: string): { file: string; typescript: boolean } {
+    if (this.typescriptEnabled && id.endsWith('.js')) {
+      const ts = id.slice(0, -3) + '.ts';
+      if (this.exists(ts)) return { file: ts, typescript: true };
+    }
+    return { file: id, typescript: false };
+  }
+
   /** ext.json 的原始内容；没有这个文件时为 null */
   readExtJson(): ExtJson | null {
     const file = path.join(this.root, 'ext.json');

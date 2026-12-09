@@ -43,5 +43,7 @@ temp/
 .claude/
 .wxa-console/
 .wxa-baselib/
+docker/docker-compose.override.yml
+docker/compose.override.yml
 
 docs/research/

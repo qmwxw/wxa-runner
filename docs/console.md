@@ -39,7 +39,7 @@ docker compose -f docker/docker-compose.yml up -d --build
 - **独立运行**：每个项目一个子进程、一个端口；停止/重启不会影响其他项目，子进程异常退出会退避重启（最多 3 次）。
 - **手机模拟器**：预览页直接嵌入该项目自己的 wxa-runner 宿主页面，保留手机外壳、屏幕缩放、页面路由和热更新。
 - **设备尺寸**：内置 iPhone X / SE / 14 Pro Max、Android、iPad 预设；切换后重启项目并重新加载预览。
-- **编译状态**：首轮编译、热更新、编译失败和错误信息都会出现在项目卡片、日志和页面提示里。
+- **编译状态**：首轮编译、热更新、编译失败和错误信息都会出现在项目卡片、日志和页面提示里。开启 `project.config.json` 的 `useCompilerPlugins: ["typescript"]` 时，`.ts` 会编译成同名 `.js` 模块加载；关闭插件时不处理 `.ts`。
 - **控制台/网络**：连接公共 browser-hub 后，为当前项目创建**独立 browser context**，查看 console、pageerror 和网络请求；关闭调解只会关闭本任务的 context，不会关闭公共浏览器或其他标签页。
 - **Mock/Setup**：在后台编辑 setup，保存在数据目录 `/data/setups/<id>.js`，不写入只读工作区；保存后自动重启。支持 `storage`、`mock`、`network.routes` 和 `cloud`（本地 CloudBase mock）。
 - **截图**：通过 browser-hub 截图，支持按当前路由和全页截图。

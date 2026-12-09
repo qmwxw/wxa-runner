@@ -107,7 +107,7 @@ export class AppBuilder {
 
     let relevant = false;
     for (const file of changedFiles) {
-      const kind = classifyFile(file);
+      const kind = classifyFile(file, this.project.typescriptEnabled);
       if (!kind) continue;
       relevant = true;
       this.dirty.add(kind);
@@ -149,18 +149,19 @@ export class AppBuilder {
    * 先转换为 CommonJS（对应开发者工具的「ES6 转 ES5」），并内联 source map。
    */
   getModuleScript(id: string): string {
-    let code = this.project.readText(id);
-    if (ESM_SYNTAX.test(code)) {
+    const source = this.project.scriptSource(id);
+    let code = this.project.readText(source.file);
+    if (source.typescript || ESM_SYNTAX.test(code)) {
       try {
         code = transformSync(code, {
           format: 'cjs',
-          loader: 'js',
+          loader: source.typescript ? 'ts' : 'js',
           target: 'es2020',
-          sourcefile: id,
+          sourcefile: source.file,
           sourcemap: 'inline'
         }).code;
       } catch (error) {
-        const message = `[wxa-runner] ${id} 转换失败：${(error as Error).message}`;
+        const message = `[wxa-runner] ${source.file} 转换失败：${(error as Error).message}`;
         return `console.error(${JSON.stringify(message)});\n`;
       }
     }
@@ -190,7 +191,7 @@ export class AppBuilder {
 
       const workersDir = this.project.workersDir(app);
       const inWorkers = (file: string) => workersDir !== null && file.startsWith(workersDir + '/');
-      const scripts = this.project.listFiles(['.js']);
+      const scripts = this.project.listScripts();
       const modules = scripts.filter(file => !inWorkers(file));
 
       const serviceTemplates = this.createTemplates(app, units, unitJson, wxml.cut);
@@ -323,11 +324,11 @@ export function rewriteSafeAreaInsets(code: string): string {
 }
 
 
-function classifyFile(file: string): ChangeKind | null {
+function classifyFile(file: string, typescriptEnabled: boolean): ChangeKind | null {
   if (file.endsWith('.json')) return 'config';
   if (file.endsWith('.wxml') || file.endsWith('.wxs')) return 'wxml';
   // less / sass 可以引用 .css
   if (/\.(wxss|less|scss|sass|css)$/.test(file)) return 'wxss';
-  if (file.endsWith('.js')) return 'js';
+  if (file.endsWith('.js') || (typescriptEnabled && file.endsWith('.ts'))) return 'js';
   return null;
 }

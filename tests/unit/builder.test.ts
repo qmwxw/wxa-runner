@@ -64,6 +64,47 @@ describe('JS 模块包装', () => {
   });
 });
 
+describe('TypeScript 编译插件', () => {
+  function tsProject(plugins: unknown = ['typescript']) {
+    return createProject({
+      'project.config.json': { setting: { useCompilerPlugins: plugins } },
+      'app.json': { pages: ['pages/a/a'] },
+      'app.ts': 'App({})',
+      'pages/a/a.json': {},
+      'pages/a/a.wxml': '<view>{{msg}}</view>',
+      'pages/a/a.ts': "import { hi } from '../../utils/util';\nPage({ data: { msg: hi() as string } });",
+      'utils/util.ts': "export const hi = (): string => 'hi';",
+      'utils/types.d.ts': 'declare const x: number;'
+    });
+  }
+
+  it('开启插件时 .ts 映射为同名 .js 模块，并转成 CommonJS', () => {
+    const root = tsProject();
+    const builder = new AppBuilder(new MiniProgram(root));
+    expect(builder.project.listScripts()).toEqual(['app.js', 'pages/a/a.js', 'utils/util.js']);
+    expect(builder.invalidate(['pages/a/a.ts'])).toBe(true);
+
+    const script = builder.getModuleScript('utils/util.js');
+    expect(script.startsWith('define("utils/util.js", function(')).toBe(true);
+    expect(script).not.toContain(': string');
+    expect(runModule(script).hi()).toBe('hi');
+  });
+
+  it('没有开启插件时不把 .ts 当作模块', () => {
+    const root = tsProject(false);
+    const builder = new AppBuilder(new MiniProgram(root));
+    expect(builder.project.listScripts()).toEqual([]);
+    expect(builder.invalidate(['pages/a/a.ts'])).toBe(false);
+  });
+
+  it('TypeScript 语法错误只影响该模块，不拖垮逻辑层', () => {
+    const root = tsProject();
+    fs.writeFileSync(path.join(root, 'utils/util.ts'), 'export const hi = (');
+    const script = new AppBuilder(new MiniProgram(root)).getModuleScript('utils/util.js');
+    expect(script).toMatch(/^console\.error\(".*utils\/util\.ts 转换失败/);
+  });
+});
+
 /** 像逻辑层一样执行 define 包装好的模块，返回它的 module.exports */
 function runModule(script: string): any {
   const module = { exports: {} };
@@ -160,6 +201,23 @@ describe.skipIf(!hasToolchain())('完整构建', () => {
   it('没有配置 workers 时没有 Worker 的模块', async () => {
     const result = await new AppBuilder(new MiniProgram(demoProject())).build();
     expect(result.workerModules).toEqual([]);
+  });
+
+  it('开启 TypeScript 插件时 .ts 参与模块列表和启动 require', async () => {
+    const root = createProject({
+      'project.config.json': { setting: { useCompilerPlugins: ['typescript'] } },
+      'app.json': { pages: ['pages/a/a'] },
+      'app.ts': 'App({})',
+      'pages/a/a.json': {},
+      'pages/a/a.wxml': '<view>a</view>',
+      'pages/a/a.ts': 'Page({})',
+      'utils/util.ts': 'export const hi = () => 1;'
+    });
+    const builder = new AppBuilder(new MiniProgram(root));
+    const result = await builder.build();
+    expect(result.modules).toEqual(['app.js', 'pages/a/a.js', 'utils/util.js']);
+    expect(result.serviceBootstrap).toContain('require("app.js")');
+    expect(result.serviceBootstrap).toContain('require("pages/a/a.js")');
   });
 
   it('文件未变化时复用上次结果，变化后版本号递增', async () => {
