@@ -68,7 +68,9 @@ docker compose -f docker/docker-compose.yml up -d --build
 | `WXA_WECHAT_CI_ENABLE` | 空 | 设为 `1` 才允许真实 CI；仍需工作台确认和一次性授权 |
 | `WXA_WECHAT_CI_REMOTE_URL` | 空 | 远程执行器地址，只走 Tailscale，例如 `http://100.97.35.0:8310` |
 | `WXA_WECHAT_CI_REMOTE_TOKEN` | 空 | 与腾讯云 `CI_RUNNER_TOKEN` 一致；不会返回前端/MCP |
-| `WXA_WECHAT_CI_ALLOWED_APPIDS` | 空 | 真实操作 AppID 白名单，逗号分隔；为空时拒绝真实操作 |
+| `WXA_WECHAT_CI_ALLOWED_APPIDS` | 空 | 旧版真实操作 AppID 白名单，逗号分隔；启用自动同步后仅作为首次批准的种子 |
+| `WXA_CI_AUTO_SYNC` | `0` | 设为 `1` 启用远程 CI 统一授权：自动发现项目、批准后增量同步远端白名单，并定时校验授权与私钥 |
+| `WXA_CI_SYNC_INTERVAL_MS` | `900000` | 自动同步间隔（毫秒） |
 | `WXA_WECHAT_CI_REMOTE_TIMEOUT_MS` | `10000` | 查询远程执行器状态的超时 |
 | `WXA_CDP_URL` | 空 | 直接指定 CDP 地址；优先于自动解析 |
 | `WXA_CDP_HOST` | 自动匹配网卡 | browser-hub 访问本容器用的地址 |
@@ -134,11 +136,11 @@ curl http://NAS:3300/api/projects/<id>
 真实操作门禁（缺一不可）：
 
 1. `WXA_WECHAT_CI_ENABLE=1`；
-2. `WXA_WECHAT_CI_ALLOWED_APPIDS` 包含当前 AppID；
+2. 项目已在工作台「远程 CI」页批准（自动同步模式下批准后会自动加入远端白名单）；
 3. 用户在工作台弹窗中确认；
 4. 请求带 `confirm:true`，并携带 NAS 服务端签发的一次性授权；授权与 AppID/动作/版本/描述完全匹配、2 分钟内有效且只能使用一次。
 
-私钥同步不属于上传操作，但同样要求 `remote` 模式、执行器可达和 AppID 白名单；只有带 `x-wxa-confirm-flow: admin-ui` 且管理员确认的请求才会读取项目 `.key` 并转发，响应只有指纹。
+私钥同步不属于上传操作，但同样要求 `remote` 模式、执行器可达和 AppID 已批准；只有带 `x-wxa-confirm-flow: admin-ui` 且管理员确认的请求才会读取项目 `.key` 并转发。NAS 与执行器比对完整 SHA-256，一致时跳过，变更后需重新确认；响应只有 SHA-256 和短指纹，不含私钥内容。左侧「远程 CI」页集中展示项目/AppID、本地私钥、NAS 审批、腾讯云授权、远端私钥、指纹匹配、最近同步与失败原因。
 
 任意 MCP 请求只传 `confirm:true` 没有一次性授权，无法绕过工作台确认。远程模式下页面会显示执行器连接、版本、队列、磁盘、远程私钥指纹和任务状态；远程不可达只影响真实 CI，不影响预览、项目管理、编译和自动化测试。上传成功只代表「微信开发版本」，不会自动提交审核、正式发布或设置体验版；预览二维码是手机临时预览，不是体验版。AppID 需要配置 IP 白名单并具备上传权限。
 

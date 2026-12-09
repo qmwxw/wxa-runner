@@ -24,9 +24,9 @@ ENV CI_TMP_DIR=/app/tmp
 ENV CI_KEYS_DIR=/app/keys
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
-RUN mkdir -p /app/tmp /app/keys \
-  && chown 1000:1000 /app /app/tmp /app/keys \
-  && chmod 700 /app/keys /app/tmp
+RUN mkdir -p /app/tmp /app/keys /app/config \
+  && chown 1000:1000 /app /app/tmp /app/keys /app/config \
+  && chmod 700 /app/keys /app/tmp /app/config
 
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /out /app

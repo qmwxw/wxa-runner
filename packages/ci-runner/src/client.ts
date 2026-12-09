@@ -7,7 +7,11 @@ import {
   CI_OPERATOR_HEADER,
   CI_SHA256_HEADER,
   type CiAction,
+  type CiAllowlistResponse,
+  type CiAllowlistSnapshot,
+  type CiAllowlistUpdateResponse,
   type CiHealthResponse,
+  type CiKeyDeleteResponse,
   type CiKeyInstallResponse,
   type CiKeyStatus,
   type CiRunnerStatus,
@@ -74,10 +78,54 @@ export class RemoteCiClient {
     return this.requestJson<CiRunnerStatus>('GET', `${CI_API_PREFIX}/status${query}`, { timeoutMs: 10_000 });
   }
 
-  /** 管理员同步私钥；请求体只发送一次，不写日志。返回状态只含指纹。 */
-  async installKey(appid: string, content: Buffer, actor?: string): Promise<CiKeyStatus> {
+  async getAllowlist(): Promise<CiAllowlistSnapshot> {
+    const response = await this.requestJson<CiAllowlistResponse>('GET', `${CI_API_PREFIX}/allowlist`, { timeoutMs: 10_000 });
+    return response.allowlist;
+  }
+
+  async addAllowlist(appid: string, actor?: string): Promise<CiAllowlistUpdateResponse> {
+    return this.requestJson<CiAllowlistUpdateResponse>(
+      'PUT',
+      `${CI_API_PREFIX}/allowlist/${encodeURIComponent(appid)}`,
+      { headers: actor ? { [CI_OPERATOR_HEADER]: actor } : {}, timeoutMs: 10_000 }
+    );
+  }
+
+  async removeAllowlist(appid: string, actor?: string): Promise<CiAllowlistUpdateResponse> {
+    return this.requestJson<CiAllowlistUpdateResponse>(
+      'DELETE',
+      `${CI_API_PREFIX}/allowlist/${encodeURIComponent(appid)}`,
+      { headers: actor ? { [CI_OPERATOR_HEADER]: actor } : {}, timeoutMs: 10_000 }
+    );
+  }
+
+  async getKey(appid: string): Promise<CiKeyStatus> {
+    const response = await this.requestJson<{ ok: true; key: CiKeyStatus }>(
+      'GET',
+      `${CI_API_PREFIX}/keys/${encodeURIComponent(appid)}`,
+      { timeoutMs: 10_000 }
+    );
+    return response.key;
+  }
+
+  async deleteKey(appid: string, actor?: string): Promise<CiKeyDeleteResponse> {
+    return this.requestJson<CiKeyDeleteResponse>(
+      'DELETE',
+      `${CI_API_PREFIX}/keys/${encodeURIComponent(appid)}`,
+      { headers: actor ? { [CI_OPERATOR_HEADER]: actor } : {}, timeoutMs: 10_000 }
+    );
+  }
+
+  /** 管理员同步私钥；请求体只发送一次，不写日志。返回状态只含哈希。 */
+  async installKey(
+    appid: string,
+    content: Buffer,
+    actor?: string,
+    options: { replaceExisting?: boolean } = {}
+  ): Promise<CiKeyStatus> {
     const headers: Record<string, string> = { 'content-type': 'application/x-pem-file' };
     if (actor) headers[CI_OPERATOR_HEADER] = actor;
+    if (options.replaceExisting !== false) headers['x-wxa-replace-key'] = '1';
     const response = await this.requestJson<CiKeyInstallResponse>(
       'POST',
       `${CI_API_PREFIX}/keys/${encodeURIComponent(appid)}`,

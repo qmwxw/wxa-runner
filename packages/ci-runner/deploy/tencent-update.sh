@@ -21,10 +21,11 @@ install -m 644 "$SOURCE/packages/ci-runner/deploy/docker-compose.yml" "$COMPOSE"
 install -m 755 "$SOURCE/packages/ci-runner/deploy/tencent-update.sh" "$ROOT/update.sh.new"
 mv -f "$ROOT/update.sh.new" "$ROOT/update.sh"
 
-chown -R 1000:1000 "$ROOT/keys" "$ROOT/tmp"
+mkdir -p "$ROOT/keys" "$ROOT/tmp" "$ROOT/config"
+chown -R 1000:1000 "$ROOT/keys" "$ROOT/tmp" "$ROOT/config"
 find "$ROOT/keys" -type d -exec chmod 700 {} +
 find "$ROOT/keys" -type f -name '*.key' -exec chmod 600 {} +
-chmod 700 "$ROOT/tmp"
+chmod 700 "$ROOT/tmp" "$ROOT/config"
 
 docker compose --project-directory "$ROOT" --env-file "$ENV_FILE" -f "$COMPOSE" up -d --build
 for _ in $(seq 1 60); do

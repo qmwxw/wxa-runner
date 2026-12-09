@@ -49,7 +49,7 @@ sudo bash /data/wechat-ci-runner/source/packages/ci-runner/deploy/tencent-instal
 curl -fsS http://100.97.35.0:8310/health
 ```
 
-`CI_ALLOW_REAL=1` 前必须填写 `CI_ALLOWED_APPIDS`，执行器不会在空白名单下执行真实任务。
+`CI_ALLOW_REAL=1` 前必须填写 `CI_ALLOWED_APPIDS`（仅首次播种）或已存在 `config/allowlist.json`，执行器不会在空白名单下执行真实任务。之后白名单由 NAS 工作台批准后通过 API 增量维护，不需要再改 `.env` 或重启容器。
 
 首次安装会创建：
 
@@ -58,6 +58,7 @@ curl -fsS http://100.97.35.0:8310/health
   source/               Git 源码
   keys/                 <appid>.key，UID 1000 可读写（仅管理员同步接口写入）
   tmp/                  运行期临时文件，UID 1000 可写
+  config/allowlist.json 动态白名单，原子写入，UID 1000 可读写
   .env                  CI_RUNNER_TOKEN、CI_ALLOW_REAL、CI_ALLOWED_APPIDS
   docker-compose.yml
   update.sh
@@ -69,7 +70,7 @@ curl -fsS http://100.97.35.0:8310/health
 sudo /data/wechat-ci-runner/update.sh
 ```
 
-更新会保留 `.env`、`keys/`、`tmp/`，重新拉取源码并重建镜像。
+更新会保留 `.env`、`keys/`、`tmp/`、`config/`，重新拉取源码并重建镜像。
 
 ### 从旧目录迁移
 
@@ -77,11 +78,11 @@ sudo /data/wechat-ci-runner/update.sh
 
 ```bash
 sudo docker compose -f /opt/wechat-ci-runner/docker-compose.yml down
-sudo mkdir -p /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp
+sudo mkdir -p /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp /data/wechat-ci-runner/config
 sudo install -o root -g root -m 600 /opt/wechat-ci-runner/.env /data/wechat-ci-runner/.env
 sudo cp -a /opt/wechat-ci-runner/keys/. /data/wechat-ci-runner/keys/
-sudo chown -R 1000:1000 /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp
-sudo chmod 700 /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp
+sudo chown -R 1000:1000 /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp /data/wechat-ci-runner/config
+sudo chmod 700 /data/wechat-ci-runner/keys /data/wechat-ci-runner/tmp /data/wechat-ci-runner/config
 sudo find /data/wechat-ci-runner/keys -type f -name '*.key' -exec chmod 600 {} +
 sudo git clone --branch develop https://github.com/qmwxw/wxa-runner.git /data/wechat-ci-runner/source
 sudo bash /data/wechat-ci-runner/source/packages/ci-runner/deploy/tencent-install.sh
@@ -92,9 +93,9 @@ curl -fsS http://100.97.35.0:8310/health
 
 ### 私钥配置
 
-推荐从 NAS 工作台同步：在项目「交付」页的“上传私钥”一栏点击“同步到执行器”，确认后 NAS 会读取项目 `.key/private.<appid>.key`（或 `.key/<appid>.key`），通过 Tailscale 调用 `POST /api/v1/keys/:appid`。执行器校验 RSA（至少 2048 位）后原子写入 `keys/<appid>.key`（0600），只返回 12 位指纹；私钥不会进入浏览器、日志、历史或 MCP 结果。
+推荐从 NAS 工作台同步：左侧「远程 CI」页找到项目，先批准 AppID，再点击“同步私钥”。确认后 NAS 会读取项目 `.key/private.<appid>.key`（或 `.key/<appid>.key`），通过 Tailscale 调用 `POST /api/v1/keys/:appid`。执行器校验 RSA（至少 2048 位）后原子写入 `keys/<appid>.key`（0600），返回完整 SHA-256 和 12 位指纹；私钥不会进入浏览器、日志、历史或 MCP 结果。
 
-该操作要求 NAS 处于 `remote` 模式、执行器可达、`CI_ALLOWED_APPIDS` 包含当前 AppID，并在工作台弹窗确认。NAS 审计只记录 `key:sync` 和指纹，不记录私钥内容。
+该操作要求 NAS 处于 `remote` 模式、执行器可达、AppID 已在 NAS 工作台批准（批准后自动进入远端白名单），并在工作台弹窗确认。同步前会比对完整 SHA-256，一致时跳过；远端已有不同私钥时必须重新确认。NAS 审计只记录 `key:sync` 和 SHA-256，不记录私钥内容。
 
 也可以手动安装：
 
@@ -117,7 +118,10 @@ WXA_WECHAT_CI_ENABLE=1
 WXA_WECHAT_CI_REMOTE_URL=http://100.97.35.0:8310
 WXA_WECHAT_CI_REMOTE_TOKEN=<与腾讯云 CI_RUNNER_TOKEN 相同>
 WXA_WECHAT_CI_ALLOWED_APPIDS=wx843ce596d3d7679f
+WXA_CI_AUTO_SYNC=1
 ```
+
+`WXA_WECHAT_CI_ALLOWED_APPIDS` 只在首次生成 `data/ci-sync.json` 时作为已批准种子；之后新增项目在「远程 CI」页逐个批准。`WXA_CI_AUTO_SYNC=1` 启用启动/配置变化/定时增量同步。
 
 然后按现有方式更新：
 
@@ -133,7 +137,7 @@ WXA_WECHAT_CI_ALLOWED_APPIDS=wx843ce596d3d7679f
 
 1. 腾讯云 `CI_ALLOW_REAL=1`，且私钥就位；
 2. NAS `WXA_WECHAT_CI_ENABLE=1`；
-3. NAS 配置 `WXA_WECHAT_CI_ALLOWED_APPIDS` 且包含当前 AppID；
+3. NAS 已由管理员在「远程 CI」页批准该项目（未启用自动同步时仍可用旧 `WXA_WECHAT_CI_ALLOWED_APPIDS`）；
 4. 用户在工作台弹窗中确认；
 5. NAS 服务端签发的一次性授权与 AppID/动作/版本/描述完全匹配、未过期且未使用。
 

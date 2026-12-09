@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { Camera, CopyDocument, Delete, Link, Refresh, RefreshRight, VideoPause, VideoPlay } from '@element-plus/icons-vue';
 import { api } from '../api';
 import { DEVICE_PRESETS } from '@shared/devices';
@@ -114,12 +114,7 @@ async function copyLink() {
 }
 
 async function confirmRemove() {
-  try {
-    await ElMessageBox.confirm('确定删除这个项目？只删除后台配置，不会删除项目文件。', '删除项目', { type: 'warning' });
-    emit('remove');
-  } catch {
-    // 取消
-  }
+  emit('remove');
 }
 
 function refreshPreview() {

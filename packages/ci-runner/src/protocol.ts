@@ -80,8 +80,11 @@ export interface CiTask {
 export interface CiKeyStatus {
   appid: string;
   keyConfigured: boolean;
+  /** 12 位展示指纹，不用于一致性校验 */
   keyFingerprint: string | null;
-  /** 是否在 CI_ALLOWED_APPIDS 白名单内；真实执行时配置层要求白名单非空 */
+  /** 完整 SHA-256，用于 NAS 与执行器核对；不是秘密 */
+  keySha256: string | null;
+  /** 是否在动态白名单内；真实执行时配置层要求白名单非空 */
   allowed: boolean;
   keyError?: string;
 }
@@ -89,6 +92,31 @@ export interface CiKeyStatus {
 export interface CiKeyInstallResponse {
   ok: true;
   key: CiKeyStatus;
+}
+
+export interface CiKeyDeleteResponse {
+  ok: true;
+  appid: string;
+  keyRemoved: boolean;
+  keySha256: string | null;
+}
+
+export interface CiAllowlistSnapshot {
+  appids: string[];
+  revision: number;
+  updatedAt: string;
+  updatedBy: string | null;
+  source: 'file' | 'env';
+}
+
+export interface CiAllowlistResponse {
+  ok: true;
+  allowlist: CiAllowlistSnapshot;
+}
+
+export interface CiAllowlistUpdateResponse extends CiAllowlistResponse {
+  appid: string;
+  changed: boolean;
 }
 
 export interface CiQueueStatus {

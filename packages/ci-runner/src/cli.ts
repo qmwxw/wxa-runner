@@ -1,4 +1,5 @@
 import { DEFAULT_ARCHIVE_LIMITS } from './archive';
+import { AllowlistStore } from './allowlist';
 import { ensureDirectories, loadConfig } from './config';
 import { MiniprogramCiExecutor } from './executor';
 import { KeyStore } from './keys';
@@ -10,10 +11,18 @@ async function main(): Promise<void> {
   const config = loadConfig();
   ensureDirectories(config);
   const logger = new Logger({ secrets: () => [config.token], keyDirs: [config.keysDir] });
-  const keys = new KeyStore(config.keysDir, config.allowedAppids, logger);
+  const allowlist = new AllowlistStore({
+    file: config.allowlistFile,
+    seed: config.allowedAppids,
+    mode: config.allowlistMode,
+    allowReal: config.allowReal,
+    logger
+  });
+  const keys = new KeyStore(config.keysDir, allowlist, logger);
   const service = new CiService({
     config,
     keys,
+    allowlist,
     executor: new MiniprogramCiExecutor(),
     logger,
     limits: {
@@ -31,6 +40,8 @@ async function main(): Promise<void> {
     bind: `${address.host}:${address.port}`,
     tmpDir: config.tmpDir,
     keysDir: config.keysDir,
+    allowlistFile: config.allowlistFile,
+    allowlistMode: config.allowlistMode,
     allowReal: config.allowReal
   });
 

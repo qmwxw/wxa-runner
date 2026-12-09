@@ -14,7 +14,7 @@ COMPOSE="$ROOT/docker-compose.yml"
 command -v git >/dev/null || { echo "缺少 git"; exit 1; }
 command -v docker >/dev/null || { echo "缺少 docker"; exit 1; }
 
-mkdir -p "$ROOT" "$ROOT/keys" "$ROOT/tmp"
+mkdir -p "$ROOT" "$ROOT/keys" "$ROOT/tmp" "$ROOT/config"
 if [ ! -d "$SOURCE/.git" ]; then
   git clone --branch "$BRANCH" --depth 1 "$REPO" "$SOURCE"
 else
@@ -42,10 +42,10 @@ if ! grep -Eq '^CI_RUNNER_TOKEN=.{16,}$' "$ENV_FILE"; then
 fi
 
 # 非 root 容器 UID 1000 必须能读写 tmp 和 keys（管理员同步私钥）；目录 700，私钥文件 600。
-chown -R 1000:1000 "$ROOT/keys" "$ROOT/tmp"
+chown -R 1000:1000 "$ROOT/keys" "$ROOT/tmp" "$ROOT/config"
 find "$ROOT/keys" -type d -exec chmod 700 {} +
 find "$ROOT/keys" -type f -name '*.key' -exec chmod 600 {} +
-chmod 700 "$ROOT/tmp"
+chmod 700 "$ROOT/tmp" "$ROOT/config"
 
 docker compose --project-directory "$ROOT" --env-file "$ENV_FILE" -f "$COMPOSE" up -d --build
 for _ in $(seq 1 60); do

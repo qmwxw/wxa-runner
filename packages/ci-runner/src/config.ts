@@ -10,6 +10,8 @@ export interface CiRunnerConfig {
   port: number;
   tmpDir: string;
   keysDir: string;
+  allowlistFile: string;
+  allowlistMode: 'file' | 'env';
   token: string;
   allowReal: boolean;
   allowedAppids: string[];
@@ -55,13 +57,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CiRunnerConfig
 
   const allowed = String(env.CI_ALLOWED_APPIDS || '')
     .split(',')
-    .map(item => item.trim())
+    .map(item => item.trim().toLowerCase())
     .filter(Boolean);
   for (const appid of allowed) {
     if (!isValidAppId(appid)) throw new Error(`CI_ALLOWED_APPIDS 里有不合法的 AppID：${appid}`);
   }
-  if (env.CI_ALLOW_REAL === '1' && !allowed.length) {
-    throw new Error('CI_ALLOW_REAL=1 时必须配置 CI_ALLOWED_APPIDS');
+  const allowlistMode = String(env.CI_ALLOWLIST_MODE || 'file').toLowerCase();
+  if (allowlistMode !== 'file' && allowlistMode !== 'env') {
+    throw new Error('CI_ALLOWLIST_MODE 只能是 file 或 env');
+  }
+  const keysDir = path.resolve(env.CI_KEYS_DIR || './.ci-runner/keys');
+  const allowlistFile = path.resolve(
+    env.CI_ALLOWLIST_FILE || path.join(path.dirname(keysDir), 'config', 'allowlist.json')
+  );
+  const allowReal = env.CI_ALLOW_REAL === '1';
+  const hasAllowlistFile = allowlistMode === 'file' && fs.existsSync(allowlistFile);
+  if (allowReal && !hasAllowlistFile && !allowed.length) {
+    throw new Error('CI_ALLOW_REAL=1 时必须配置 CI_ALLOWED_APPIDS 或已存在 allowlist.json');
   }
 
   const maxPackageBytes = numberEnv(env, 'CI_MAX_PACKAGE_BYTES', 64 * 1024 * 1024, 1024, 500 * 1024 * 1024);
@@ -71,9 +83,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CiRunnerConfig
     host: env.CI_HOST || '0.0.0.0',
     port: numberEnv(env, 'CI_PORT', CI_DEFAULT_PORT, 1, 65535),
     tmpDir: path.resolve(env.CI_TMP_DIR || './.ci-runner/tmp'),
-    keysDir: path.resolve(env.CI_KEYS_DIR || './.ci-runner/keys'),
+    keysDir,
+    allowlistFile,
+    allowlistMode,
     token,
-    allowReal: env.CI_ALLOW_REAL === '1',
+    allowReal,
     allowedAppids: allowed,
     maxPackageBytes,
     maxUncompressedBytes: numberEnv(env, 'CI_MAX_UNCOMPRESSED_BYTES', 256 * 1024 * 1024, maxPackageBytes, 1024 * 1024 * 1024),
@@ -88,7 +102,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CiRunnerConfig
 }
 
 export function ensureDirectories(config: CiRunnerConfig): void {
-  for (const dir of [config.tmpDir, config.keysDir]) {
+  for (const dir of [config.tmpDir, config.keysDir, path.dirname(config.allowlistFile)]) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 }

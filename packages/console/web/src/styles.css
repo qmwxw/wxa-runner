@@ -103,3 +103,6 @@ body {
 .project-card-actions.secondary { margin-top: 8px; padding-top: 8px; border-top: 1px solid #f0f2f5; }
 .dashboard-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .dashboard-head h2 { margin: 0; font-size: 20px; }
+
+.text-danger { color: #f56c6c; }
+.panel-header .grow, .dashboard-head .grow { flex: 1; }

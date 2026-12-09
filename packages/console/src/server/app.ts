@@ -4,6 +4,7 @@ import path from 'path';
 import { ProjectManager } from '../projects/ProjectManager';
 import type { ProjectView, TestScenario } from '../shared/types';
 import type { ScenarioRunner } from '../testing/ScenarioRunner';
+import type { CiSyncService } from '../wechat/CiSyncService';
 import type { WechatCi } from '../wechat/WechatCi';
 
 export interface ConsoleAppOptions {
@@ -11,9 +12,10 @@ export interface ConsoleAppOptions {
   manager: ProjectManager;
   runner?: ScenarioRunner;
   wechat?: WechatCi;
+  ciSync?: CiSyncService;
 }
 
-export function createApp({ webDir, manager, runner, wechat }: ConsoleAppOptions): express.Express {
+export function createApp({ webDir, manager, runner, wechat, ciSync }: ConsoleAppOptions): express.Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', true);
@@ -59,6 +61,14 @@ export function createApp({ webDir, manager, runner, wechat }: ConsoleAppOptions
   });
 
   app.delete('/api/projects/:id', asyncHandler(async (req, res) => {
+    const revokeRemote = req.body?.revokeRemote === true;
+    const revokeKey = req.body?.revokeKey === true;
+    if (revokeRemote && String(req.headers['x-wxa-confirm-flow'] || '') !== 'admin-ui') {
+      throw httpError(403, '撤销远端 CI 授权只能由 NAS 工作台确认流程发起');
+    }
+    if (revokeRemote && req.body?.confirm !== true) throw httpError(400, '撤销远端 CI 授权需要管理员确认');
+    if (revokeRemote && !ciSync) throw httpError(503, 'CI 同步服务未启用，不能撤销远端授权');
+    ciSync?.projectRemoved(req.params.id, { actor: requestActor(req) }, { revokeRemote, revokeKey });
     await manager.remove(req.params.id);
     res.status(204).end();
   }));
@@ -122,6 +132,56 @@ export function createApp({ webDir, manager, runner, wechat }: ConsoleAppOptions
   });
 
 
+  app.get('/api/ci/state', (req, res) => {
+    if (!ciSync) throw httpError(503, 'CI 同步服务未启用');
+    res.json({ state: ciSync.dashboard(req.query.candidates === '1') });
+  });
+
+  app.post('/api/ci/sync', asyncHandler(async (_req, res) => {
+    if (!ciSync) throw httpError(503, 'CI 同步服务未启用');
+    await ciSync.syncNow('manual');
+    res.json({ state: ciSync.dashboard(true) });
+  }));
+
+  app.get('/api/projects/:id/ci/status', asyncHandler(async (req, res) => {
+    if (!ciSync) throw httpError(503, 'CI 同步服务未启用');
+    res.json({ project: await ciSync.check(req.params.id) });
+  }));
+
+  app.post('/api/projects/:id/ci/approve', asyncHandler(async (req, res) => {
+    if (!ciSync) throw httpError(503, 'CI 同步服务未启用');
+    requireAdminConfirm(req);
+    const result = await ciSync.approve(req.params.id, { actor: requestActor(req) }, {
+      syncKey: req.body?.syncKey === true
+    });
+    res.json(result);
+  }));
+
+  app.post('/api/projects/:id/ci/revoke', asyncHandler(async (req, res) => {
+    if (!ciSync) throw httpError(503, 'CI 同步服务未启用');
+    requireAdminConfirm(req);
+    const project = await ciSync.revoke(req.params.id, { actor: requestActor(req) }, {
+      revokeRemote: req.body?.revokeRemote !== false,
+      revokeKey: req.body?.revokeKey === true
+    });
+    res.json({ project });
+  }));
+
+  app.post('/api/projects/:id/ci/sync', asyncHandler(async (req, res) => {
+    if (!ciSync) throw httpError(503, 'CI 同步服务未启用');
+    await ciSync.syncNow('project');
+    res.json({ project: await ciSync.check(req.params.id) });
+  }));
+
+  app.post('/api/projects/:id/ci/key/sync', asyncHandler(async (req, res) => {
+    if (!ciSync) throw httpError(503, 'CI 同步服务未启用');
+    requireAdminConfirm(req);
+    res.json(await ciSync.syncKey(req.params.id, {
+      actor: requestActor(req),
+      expectedKeySha256: typeof req.body?.expectedKeySha256 === 'string' ? req.body.expectedKeySha256 : undefined
+    }));
+  }));
+
   app.get('/api/projects/:id/wechat/status', asyncHandler(async (req, res) => {
     if (!wechat) throw httpError(503, '微信 CI 未启用');
     res.json({ status: await wechat.status(req.params.id) });
@@ -178,7 +238,11 @@ export function createApp({ webDir, manager, runner, wechat }: ConsoleAppOptions
       throw httpError(403, '私钥同步只能由 NAS 工作台确认流程发起');
     }
     if (req.body?.confirm !== true) throw httpError(400, '同步私钥需要管理员确认');
-    res.json(await wechat.syncKey(req.params.id, { actor: requestActor(req), ip: req.ip }));
+    res.json(await wechat.syncKey(req.params.id, {
+      actor: requestActor(req),
+      ip: req.ip,
+      expectedKeySha256: typeof req.body?.expectedKeySha256 === 'string' ? req.body.expectedKeySha256 : undefined
+    }));
   }));
 
   app.post('/api/projects/:id/wechat/preview', asyncHandler(async (req, res) => {
@@ -374,6 +438,13 @@ function requestActor(req: Request): string | null {
   const header = req.headers['x-wxa-actor'];
   const value = Array.isArray(header) ? header[0] : header;
   return value || (typeof req.body?.actor === 'string' ? req.body.actor : null);
+}
+
+function requireAdminConfirm(req: Request): void {
+  if (String(req.headers['x-wxa-confirm-flow'] || '') !== 'admin-ui') {
+    throw httpError(403, '该操作只能由 NAS 工作台确认流程发起');
+  }
+  if (req.body?.confirm !== true) throw httpError(400, '需要管理员确认');
 }
 
 function asyncHandler(handler: (req: Request, res: Response) => Promise<unknown>): (req: Request, res: Response, next: NextFunction) => void {

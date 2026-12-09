@@ -5,13 +5,11 @@ import * as ci from 'miniprogram-ci';
 import QRCode from 'qrcode';
 import {
   DEFAULT_ARCHIVE_LIMITS,
-  KEY_MAX_BYTES,
   RemoteCiClient,
   RemoteCiError,
   buildUploadPackage,
   isTerminalStatus,
   isValidAppId,
-  privateKeyValidationError,
   redactText,
   sanitizeActor,
   sanitizeDesc,
@@ -24,6 +22,7 @@ import {
 } from '@open-wxa/wxa-ci-runner';
 import type { ProjectManager } from '../projects/ProjectManager';
 import { now } from '../shared/types';
+import { inspectProjectKey } from './projectKey';
 
 export interface WechatPreviewOptions {
   desc?: string;
@@ -116,6 +115,9 @@ export interface WechatKeySyncResult {
   ok: true;
   appid: string;
   keyFingerprint: string;
+  keySha256: string;
+  remoteKeySha256: string | null;
+  skipped: boolean;
   keyConfigured: true;
   message: string;
 }
@@ -124,6 +126,8 @@ export interface WechatCiOptions {
   env?: NodeJS.ProcessEnv;
   remoteClient?: RemoteCiClient;
   authorizationTtlMs?: number;
+  /** 自动同步模式下由 NAS CiSyncService 提供的管理员批准状态 */
+  approvals?: { isApproved(appid: string): boolean };
 }
 
 interface PendingAuthorization extends WechatAuthorization {
@@ -160,6 +164,7 @@ export class WechatCi {
   private readonly packageRoot: string;
   private readonly qrcodeDir: string;
   private readonly injectedRemote?: RemoteCiClient;
+  private readonly approvals?: { isApproved(appid: string): boolean };
   private readonly authorizationTtlMs: number;
   private readonly authorizations = new Map<string, PendingAuthorization>();
   private readonly progress = new Map<string, { action: string; message: string; percent: number; at: string; taskId?: string; status?: string }>();
@@ -171,6 +176,7 @@ export class WechatCi {
   ) {
     this.env = options.env || process.env;
     this.injectedRemote = options.remoteClient;
+    this.approvals = options.approvals;
     this.authorizationTtlMs = options.authorizationTtlMs || DEFAULT_AUTHORIZATION_TTL_MS;
     this.keyDir = path.resolve(this.env.WXA_WECHAT_KEY_DIR || path.join(dataDir, 'wechat', 'keys'));
     this.historyFile = path.join(dataDir, 'wechat', 'history.json');
@@ -201,8 +207,13 @@ export class WechatCi {
       .filter(Boolean);
   }
 
+  private autoSync(): boolean {
+    return this.env.WXA_CI_AUTO_SYNC === '1' && Boolean(this.approvals);
+  }
+
   private isAppidAllowed(appid: string): boolean {
     if (!isValidAppId(appid)) return false;
+    if (this.autoSync()) return this.approvals!.isApproved(appid);
     return this.allowedAppids().includes(appid.toLowerCase());
   }
 
@@ -312,7 +323,7 @@ export class WechatCi {
    */
   async syncKey(
     projectId: string,
-    context: { actor?: string | null; ip?: string } = {}
+    context: { actor?: string | null; ip?: string; expectedKeySha256?: string } = {}
   ): Promise<WechatKeySyncResult> {
     const project = this.validateProject(projectId);
     if (this.configuredMode() !== 'remote') {
@@ -320,9 +331,10 @@ export class WechatCi {
     }
     this.assertStaticRealGates(project.appid);
     const actor = sanitizeActor(context.actor);
-    let content: Buffer;
+    let local: ReturnType<typeof inspectProjectKey>;
     try {
-      content = this.readProjectKey(project.path, project.appid);
+      local = inspectProjectKey(project.path, project.appid, { content: true });
+      if (!local.detected || !('content' in local) || !local.sha256) throw new Error(local.error || '没有找到项目私钥');
     } catch (error) {
       const message = this.publicError(error);
       this.audit({
@@ -336,9 +348,43 @@ export class WechatCi {
       });
       throw new Error(`读取项目私钥失败：${message}`);
     }
+    if (context.expectedKeySha256 && context.expectedKeySha256 !== local.sha256) {
+      const message = '项目私钥已变化；请刷新状态并重新确认后再同步';
+      this.audit({ action: 'key:sync', appid: project.appid, projectId, ip: context.ip, actor, ok: false, message });
+      throw new Error(message);
+    }
     try {
-      const key = await this.remote().installKey(project.appid, content, actor || undefined);
-      if (!key.keyConfigured || !key.keyFingerprint) throw new Error('执行器没有确认私钥已安装');
+      const client = this.remote();
+      const current = await client.getKey(project.appid);
+      if (current.keyConfigured && current.keySha256 === local.sha256) {
+        this.audit({
+          action: 'key:sync',
+          appid: project.appid,
+          projectId,
+          ip: context.ip,
+          actor,
+          ok: true,
+          message: `私钥 SHA-256 一致，跳过发送：${local.sha256.slice(0, 12)}`
+        });
+        return {
+          ok: true,
+          appid: project.appid,
+          keyFingerprint: local.short || '',
+          keySha256: local.sha256,
+          remoteKeySha256: current.keySha256,
+          skipped: true,
+          keyConfigured: true,
+          message: 'NAS 与远端私钥 SHA-256 一致，未重复发送'
+        };
+      }
+      if (current.keyConfigured && !context.expectedKeySha256) {
+        throw new Error('远端已有不同的私钥；请刷新状态并确认指纹变化后再同步');
+      }
+      const key = await client.installKey(project.appid, local.content, actor || undefined, { replaceExisting: true });
+      if (!key.keyConfigured || !key.keySha256) throw new Error('执行器没有确认私钥已安装');
+      if (key.keySha256 !== local.sha256) {
+        throw new Error('执行器返回的私钥 SHA-256 与 NAS 不一致；未标记为同步成功');
+      }
       this.audit({
         action: 'key:sync',
         appid: project.appid,
@@ -346,14 +392,17 @@ export class WechatCi {
         ip: context.ip,
         actor,
         ok: true,
-        message: `私钥已同步到远程执行器，指纹 ${key.keyFingerprint}`
+        message: `私钥已同步到远程执行器，SHA-256 ${key.keySha256.slice(0, 12)}`
       });
       return {
         ok: true,
         appid: project.appid,
-        keyFingerprint: key.keyFingerprint,
+        keyFingerprint: key.keyFingerprint || local.short || '',
+        keySha256: local.sha256,
+        remoteKeySha256: key.keySha256,
+        skipped: false,
         keyConfigured: true,
-        message: '私钥已同步到腾讯云执行器；只返回指纹，不返回私钥内容'
+        message: '私钥已同步到腾讯云执行器；只返回 SHA-256，不返回私钥内容'
       };
     } catch (error) {
       const message = this.publicError(error);
@@ -784,9 +833,15 @@ export class WechatCi {
     if (!this.enabled()) {
       throw new Error('真实微信 CI 未启用：设置 WXA_WECHAT_CI_ENABLE=1 后再调用');
     }
-    const allowed = this.allowedAppids();
-    if (!allowed.length) throw new Error('未配置 WXA_WECHAT_CI_ALLOWED_APPIDS；真实操作必须显式限制 AppID');
-    if (!allowed.includes(appid.toLowerCase())) throw new Error(`AppID 不在真实操作白名单：${appid}`);
+    if (this.autoSync()) {
+      if (!this.approvals!.isApproved(appid)) {
+        throw new Error(`AppID 尚未在 NAS 工作台批准远程 CI：${appid}`);
+      }
+    } else {
+      const allowed = this.allowedAppids();
+      if (!allowed.length) throw new Error('未配置 WXA_WECHAT_CI_ALLOWED_APPIDS；真实操作必须显式限制 AppID');
+      if (!allowed.includes(appid.toLowerCase())) throw new Error(`AppID 不在真实操作白名单：${appid}`);
+    }
     if (this.configuredMode() === 'remote') {
       if (!String(this.env.WXA_WECHAT_CI_REMOTE_URL || '').trim()) throw new Error('远程 CI 未配置 WXA_WECHAT_CI_REMOTE_URL');
       if (!String(this.env.WXA_WECHAT_CI_REMOTE_TOKEN || '').trim()) throw new Error('远程 CI 未配置 WXA_WECHAT_CI_REMOTE_TOKEN');
@@ -839,40 +894,6 @@ export class WechatCi {
       desc: authorization.desc,
       expiresAt: authorization.expiresAt
     };
-  }
-
-  private readProjectKey(projectRoot: string, appid: string): Buffer {
-    const dir = path.join(projectRoot, '.key');
-    let dirStat: fs.Stats;
-    try {
-      dirStat = fs.lstatSync(dir);
-    } catch {
-      throw new Error(`没有找到 .key 目录；应为 .key/private.${appid}.key`);
-    }
-    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-      throw new Error('.key 必须是项目根目录下的普通目录，不能是符号链接');
-    }
-    const candidates = [
-      path.join(dir, `private.${appid}.key`),
-      path.join(dir, `${appid}.key`)
-    ];
-    for (const file of candidates) {
-      let stat: fs.Stats;
-      try {
-        stat = fs.lstatSync(file);
-      } catch {
-        continue;
-      }
-      const relative = `.key/${path.basename(file)}`;
-      if (stat.isSymbolicLink()) throw new Error(`私钥不能是符号链接：${relative}`);
-      if (!stat.isFile()) continue;
-      if (stat.size > KEY_MAX_BYTES) throw new Error(`私钥超过 ${KEY_MAX_BYTES} 字节`);
-      const content = fs.readFileSync(file);
-      const invalid = privateKeyValidationError(content);
-      if (invalid) throw new Error(`${relative} 不可用：${invalid}`);
-      return content;
-    }
-    throw new Error(`没有找到项目私钥：.key/private.${appid}.key 或 .key/${appid}.key`);
   }
 
   private localKeyStatus(appid: string): { configured: boolean; fingerprint: string | null } {

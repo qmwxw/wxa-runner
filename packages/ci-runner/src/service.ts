@@ -3,16 +3,18 @@ import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
 import { extractArchive, sha256File, type ArchiveLimits } from './archive';
+import type { AllowlistStore } from './allowlist';
 import type { CiRunnerConfig } from './config';
 import { CiError, asCiError } from './errors';
 import type { CiExecutor } from './executor';
-import type { KeyStore } from './keys';
+import type { KeyInstallOptions, KeyStore } from './keys';
 import type { Logger } from './logger';
 import { assertPackageTreeIsClean, assertProjectAppId, readProjectConfig } from './packaging';
 import { TaskQueue } from './queue';
 import {
   isTerminalStatus,
   type CiAction,
+  type CiAllowlistSnapshot,
   type CiDiskStatus,
   type CiKeyStatus,
   type CiRunnerStatus,
@@ -25,6 +27,7 @@ import { nowIso } from './time';
 export interface CiServiceOptions {
   config: CiRunnerConfig;
   keys: KeyStore;
+  allowlist?: AllowlistStore;
   executor: CiExecutor;
   logger: Logger;
   limits: ArchiveLimits;
@@ -66,7 +69,8 @@ export class CiService {
     this.options.logger.info('微信 CI 执行器已启动', {
       version: this.options.config.version,
       uploadEnabled: this.options.config.allowReal,
-      allowedAppids: this.options.config.allowedAppids
+      allowedAppids: this.options.allowlist?.list() || this.options.config.allowedAppids,
+      allowlistRevision: this.options.allowlist?.snapshot().revision ?? 0
     });
   }
 
@@ -75,6 +79,39 @@ export class CiService {
     this.queue.close();
     for (const timer of this.cleanupTimers.values()) clearTimeout(timer);
     this.cleanupTimers.clear();
+  }
+
+  allowlist(): CiAllowlistSnapshot | null {
+    return this.options.allowlist?.snapshot() || null;
+  }
+
+  addAllowlist(appid: string, actor?: string | null): { changed: boolean; allowlist: CiAllowlistSnapshot } {
+    const store = this.mustAllowlist();
+    return store.add(appid, actor);
+  }
+
+  removeAllowlist(appid: string, actor?: string | null): { changed: boolean; allowlist: CiAllowlistSnapshot } {
+    const store = this.mustAllowlist();
+    return store.remove(appid, actor);
+  }
+
+  removeKey(appid: string): { removed: boolean; sha256: string | null } {
+    if (this.closed) throw new CiError('E_SHUTTING_DOWN', '执行器正在关闭', 503);
+    if (!this.options.keys.status(appid).allowed) {
+      throw new CiError('E_APPID_FORBIDDEN', `AppID 不在执行器白名单：${appid}`, 403);
+    }
+    return this.options.keys.remove(appid);
+  }
+
+  keyStatus(appid: string): CiKeyStatus {
+    return this.options.keys.status(appid);
+  }
+
+  private mustAllowlist(): AllowlistStore {
+    if (!this.options.allowlist) {
+      throw new CiError('E_ALLOWLIST_UNAVAILABLE', '执行器白名单存储未启用', 503);
+    }
+    return this.options.allowlist;
   }
 
   async status(appid?: string): Promise<CiRunnerStatus> {
@@ -95,9 +132,9 @@ export class CiService {
     };
   }
 
-  installKey(appid: string, content: Buffer): CiKeyStatus {
+  installKey(appid: string, content: Buffer, options: KeyInstallOptions = {}): CiKeyStatus {
     if (this.closed) throw new CiError('E_SHUTTING_DOWN', '执行器正在关闭', 503);
-    return this.options.keys.install(appid, content);
+    return this.options.keys.install(appid, content, options);
   }
 
   async diskStatus(packageBytes = 0): Promise<CiDiskStatus> {

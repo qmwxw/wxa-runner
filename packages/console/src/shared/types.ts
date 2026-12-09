@@ -84,6 +84,68 @@ export interface DiscoveredProject {
   id?: string;
 }
 
+export type CiApproval = 'pending' | 'approved' | 'revoked';
+export type CiKeyState = 'missing' | 'detected' | 'pending' | 'synced' | 'mismatch' | 'error';
+
+export interface CiProjectStatus {
+  projectId: string;
+  name: string;
+  path: string;
+  appid: string;
+  approval: CiApproval;
+  approvedAt: string | null;
+  approvedBy: string | null;
+  localKey: {
+    detected: boolean;
+    path: string | null;
+    sha256: string | null;
+    short: string | null;
+    error: string | null;
+  };
+  remoteAuthorization: {
+    allowed: boolean | null;
+    revision: number | null;
+    checkedAt: string | null;
+  };
+  remoteKey: {
+    configured: boolean | null;
+    sha256: string | null;
+    short: string | null;
+    error: string | null;
+  };
+  keyState: CiKeyState;
+  keyMatch: boolean | null;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  messages: string[];
+}
+
+export interface CiRemoteState {
+  url: string | null;
+  configured: boolean;
+  reachable: boolean | null;
+  allowlistRevision: number | null;
+  allowlistCount: number | null;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  nextRetryAt: string | null;
+  attempts: number;
+}
+
+export interface CiDashboard {
+  autoSync: boolean;
+  remote: CiRemoteState;
+  projects: CiProjectStatus[];
+  candidates: Array<{
+    path: string;
+    name: string;
+    appid: string;
+    added: boolean;
+    projectId?: string;
+  }>;
+  updatedAt: string;
+}
+
 export interface ConsoleHealth {
   ok: boolean;
   version: string;

@@ -7,6 +7,7 @@ import { ProjectManager } from './projects/ProjectManager';
 import { BrowserHub } from './browser/BrowserHub';
 import { workspaceRoots } from './workspace/PathGuard';
 import { ScenarioRunner } from './testing/ScenarioRunner';
+import { CiSyncService } from './wechat/CiSyncService';
 import { WechatCi } from './wechat/WechatCi';
 
 function arg(name: string): string | undefined {
@@ -59,8 +60,9 @@ async function main(): Promise<void> {
   });
   const scenarioDir = path.resolve(process.env.WXA_CONSOLE_SCENARIO_DIR || path.join(__dirname, '../../..', 'tests/regression'));
   const runner = new ScenarioRunner(manager, browser, options.dataDir, scenarioDir);
-  const wechat = new WechatCi(manager, options.dataDir);
-  const app = createApp({ manager, webDir: path.join(__dirname, 'web'), runner, wechat });
+  const ciSync = new CiSyncService({ manager, dataDir: options.dataDir });
+  const wechat = new WechatCi(manager, options.dataDir, { approvals: ciSync });
+  const app = createApp({ manager, webDir: path.join(__dirname, 'web'), runner, wechat, ciSync });
   const tls = process.env.WXA_TLS_CERT_FILE && process.env.WXA_TLS_KEY_FILE
     ? { cert: fs.readFileSync(process.env.WXA_TLS_CERT_FILE), key: fs.readFileSync(process.env.WXA_TLS_KEY_FILE) }
     : null;
@@ -85,12 +87,14 @@ async function main(): Promise<void> {
   console.log('');
 
   await manager.initialize();
+  ciSync.start();
 
   let closing = false;
   const shutdown = async (code = 0) => {
     if (closing) return;
     closing = true;
     console.log('[wxa-console] 正在停止项目和浏览器会话…');
+    ciSync.stop();
     await manager.shutdown().catch(error => console.error('[wxa-console] 清理失败', error));
     server.close();
     process.exit(code);

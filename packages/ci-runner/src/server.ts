@@ -14,7 +14,10 @@ import {
   CI_SERVICE_NAME,
   CI_SHA256_HEADER,
   type CiAction,
+  type CiAllowlistResponse,
+  type CiAllowlistUpdateResponse,
   type CiHealthResponse,
+  type CiKeyDeleteResponse,
   type CiKeyInstallResponse
 } from './protocol';
 import { RateLimiter, sanitizeActor } from './security';
@@ -37,6 +40,7 @@ export function createCiServer(options: CiServerOptions): CiServer {
   const generalLimiter = new RateLimiter(config.rateLimitPerMinute);
   const taskLimiter = new RateLimiter(config.taskRateLimitPerMinute);
   const keyLimiter = new RateLimiter(10, 60_000);
+  const allowlistLimiter = new RateLimiter(60, 60_000);
   const startedAt = Date.now();
   const sockets = new Set<import('net').Socket>();
 
@@ -97,10 +101,70 @@ export function createCiServer(options: CiServerOptions): CiServer {
       sendJson(res, 200, await service.status(url.searchParams.get('appid') || undefined));
       return;
     }
+    if (route === `${CI_API_PREFIX}/allowlist` && method === 'GET') {
+      const allowlist = service.allowlist();
+      if (!allowlist) throw new CiError('E_ALLOWLIST_UNAVAILABLE', '执行器白名单存储未启用', 503);
+      const payload: CiAllowlistResponse = { ok: true, allowlist };
+      sendJson(res, 200, payload);
+      return;
+    }
+    const allowlistMatch = /^\/api\/v1\/allowlist\/(wx[0-9a-f]{16})$/i.exec(route);
+    if (allowlistMatch) {
+      if (method !== 'PUT' && method !== 'DELETE') throw notFound('接口不存在', 'E_ROUTE_NOT_FOUND');
+      const limitedAllowlist = allowlistLimiter.check(ip);
+      if (!limitedAllowlist.allowed) {
+        res.setHeader('retry-after', String(limitedAllowlist.retryAfterSeconds));
+        throw new CiError('E_RATE_LIMITED', '白名单操作过于频繁，请稍后再试', 429);
+      }
+      const appid = allowlistMatch[1].toLowerCase();
+      const actor = sanitizeActor(req.headers[CI_OPERATOR_HEADER]);
+      try {
+        const result = method === 'PUT'
+          ? service.addAllowlist(appid, actor)
+          : service.removeAllowlist(appid, actor);
+        logger.info(method === 'PUT' ? '远程白名单新增' : '远程白名单移除', {
+          ip,
+          actor,
+          appid,
+          changed: result.changed,
+          revision: result.allowlist.revision
+        });
+        const payload: CiAllowlistUpdateResponse = { ok: true, appid, ...result };
+        sendJson(res, 200, payload);
+      } catch (error) {
+        const ciError = asCiError(error);
+        logger.warn('远程白名单操作失败', { ip, actor, appid, method, code: ciError.code, message: ciError.message });
+        throw ciError;
+      }
+      return;
+    }
     const keyMatch = /^\/api\/v1\/keys\/(wx[0-9a-f]{16})$/i.exec(route);
     if (keyMatch) {
+      const appid = keyMatch[1].toLowerCase();
+      if (method === 'GET') {
+        sendJson(res, 200, { ok: true, key: service.keyStatus(appid) });
+        return;
+      }
+      if (method === 'DELETE') {
+        const limited = keyLimiter.check(ip);
+        if (!limited.allowed) {
+          res.setHeader('retry-after', String(limited.retryAfterSeconds));
+          throw new CiError('E_RATE_LIMITED', '私钥操作过于频繁，请稍后再试', 429);
+        }
+        const actor = sanitizeActor(req.headers[CI_OPERATOR_HEADER]);
+        const removed = service.removeKey(appid);
+        logger.info('远程私钥删除', { ip, actor, appid, keyRemoved: removed.removed });
+        const payload: CiKeyDeleteResponse = {
+          ok: true,
+          appid,
+          keyRemoved: removed.removed,
+          keySha256: removed.sha256
+        };
+        sendJson(res, 200, payload);
+        return;
+      }
       if (method !== 'POST') throw notFound('接口不存在', 'E_ROUTE_NOT_FOUND');
-      await handleKeyInstall(req, res, keyMatch[1].toLowerCase(), ip);
+      await handleKeyInstall(req, res, appid, ip);
       return;
     }
     if (route === `${CI_API_PREFIX}/tasks` && method === 'POST') {
@@ -151,9 +215,10 @@ export function createCiServer(options: CiServerOptions): CiServer {
       throw error;
     }
     if (!content.length) throw badRequest('私钥内容为空');
+    const replaceExisting = String(req.headers['x-wxa-replace-key'] || '') === '1';
     try {
-      const key = service.installKey(appid, content);
-      logger.info('远程私钥安装成功', { ip, actor, appid, keyFingerprint: key.keyFingerprint });
+      const key = service.installKey(appid, content, { replaceExisting });
+      logger.info('远程私钥安装成功', { ip, actor, appid, keyFingerprint: key.keyFingerprint, replaceExisting });
       const payload: CiKeyInstallResponse = { ok: true, key };
       sendJson(res, 200, payload);
     } catch (error) {

@@ -1,6 +1,8 @@
 import type {
-  ConsoleHealth, DebugState, DiscoveredProject, LogEntry, ProjectView
+  CiDashboard, CiProjectStatus, ConsoleHealth, DebugState, DiscoveredProject, LogEntry, ProjectView
 } from '../../src/shared/types';
+
+const ADMIN_CONFIRM = { 'x-wxa-confirm-flow': 'admin-ui' };
 
 async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers || {});
@@ -32,7 +34,15 @@ export const api = {
   update: (id: string, patch: Record<string, unknown>) => request<{ project: ProjectView }>(`/api/projects/${id}`, {
     method: 'PATCH', body: JSON.stringify(patch)
   }).then(result => result.project),
-  remove: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
+  remove: (id: string, options: { revokeRemote?: boolean; revokeKey?: boolean } = {}) => request<void>(`/api/projects/${id}`, {
+    method: 'DELETE',
+    headers: options.revokeRemote ? ADMIN_CONFIRM : undefined,
+    body: JSON.stringify({
+      confirm: options.revokeRemote === true,
+      revokeRemote: options.revokeRemote === true,
+      revokeKey: options.revokeKey === true
+    })
+  }),
   start: (id: string) => action(id, 'start'),
   stop: (id: string) => action(id, 'stop'),
   restart: (id: string) => action(id, 'restart'),
@@ -75,6 +85,34 @@ export const api = {
   wechatTask: (id: string, taskId: string) => request<{ task: any }>(`/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}`).then(result => result.task),
   wechatTaskQrcodeUrl: (id: string, taskId: string) =>
     `/api/projects/${id}/wechat/tasks/${encodeURIComponent(taskId)}/qrcode`,
+  ciState: (candidates = false) => request<{ state: CiDashboard }>(`/api/ci/state${candidates ? '?candidates=1' : ''}`).then(result => result.state),
+  ciSyncAll: () => request<{ state: CiDashboard }>('/api/ci/sync', { method: 'POST' }).then(result => result.state),
+  ciStatus: (id: string) => request<{ project: CiProjectStatus }>(`/api/projects/${id}/ci/status`).then(result => result.project),
+  ciApprove: (id: string, options: { syncKey?: boolean } = {}) => request<{ project: CiProjectStatus; keySync: unknown }>(`/api/projects/${id}/ci/approve`, {
+    method: 'POST',
+    headers: ADMIN_CONFIRM,
+    body: JSON.stringify({ confirm: true, syncKey: options.syncKey === true })
+  }),
+  ciRevoke: (id: string, options: { revokeRemote?: boolean; revokeKey?: boolean } = {}) => request<{ project: CiProjectStatus }>(`/api/projects/${id}/ci/revoke`, {
+    method: 'POST',
+    headers: ADMIN_CONFIRM,
+    body: JSON.stringify({
+      confirm: true,
+      revokeRemote: options.revokeRemote !== false,
+      revokeKey: options.revokeKey === true
+    })
+  }).then(result => result.project),
+  ciSyncProject: (id: string) => request<{ project: CiProjectStatus }>(`/api/projects/${id}/ci/sync`, {
+    method: 'POST'
+  }).then(result => result.project),
+  ciKeySync: (id: string, expectedKeySha256?: string) => request<{
+    ok: boolean; appid: string; skipped: boolean; keyFingerprint: string; keySha256: string;
+    remoteKeySha256: string | null; message: string;
+  }>(`/api/projects/${id}/ci/key/sync`, {
+    method: 'POST',
+    headers: ADMIN_CONFIRM,
+    body: JSON.stringify({ confirm: true, expectedKeySha256 })
+  }),
   tests: (id: string) => request<{ scenarios: any[]; reports: any[] }>(`/api/projects/${id}/tests`),
   runTests: (id: string, scenario?: string) => request<{ report: any }>(`/api/projects/${id}/tests/run`, {
     method: 'POST', body: JSON.stringify({ scenario })

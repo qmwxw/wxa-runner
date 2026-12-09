@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { Back, Plus, Refresh, Search } from '@element-plus/icons-vue';
 import { api } from './api';
 import type { ConsoleHealth, DiscoveredProject, ProjectView } from '@shared/types';
 import ProjectWorkspace from './components/ProjectWorkspace.vue';
 import ProjectCard from './components/ProjectCard.vue';
+import RemoteCiPanel from './components/RemoteCiPanel.vue';
 
 const projects = ref<ProjectView[]>([]);
 const health = ref<ConsoleHealth | null>(null);
 const selectedId = ref<string | null>(null);
+const dashboardView = ref<'projects' | 'ci'>('projects');
 const workspaceTab = ref('preview');
 const loading = ref(false);
 const busyId = ref('');
@@ -54,6 +56,11 @@ async function autoAddIfEmpty() {
 function select(project: ProjectView, tab = 'preview') {
   selectedId.value = project.id;
   workspaceTab.value = tab;
+}
+
+function openDashboard(view: 'projects' | 'ci') {
+  selectedId.value = null;
+  dashboardView.value = view;
 }
 
 async function preview(project: ProjectView) {
@@ -122,11 +129,27 @@ async function addDiscovered(project: DiscoveredProject) {
 }
 
 async function removeProject(project: ProjectView) {
+  let revokeRemote = false;
   try {
-    await api.remove(project.id);
+    await ElMessageBox.confirm(
+      `删除项目“${project.name}”不会删除项目文件。默认保留腾讯云白名单与私钥；如需同时撤销远端授权，请选择“同时撤销远端授权”。`,
+      '删除项目',
+      {
+        type: 'warning',
+        confirmButtonText: '保留远端授权并删除',
+        cancelButtonText: '同时撤销远端授权',
+        distinguishCancelAndClose: true
+      }
+    );
+  } catch (action) {
+    if (action !== 'cancel') return;
+    revokeRemote = true;
+  }
+  try {
+    await api.remove(project.id, { revokeRemote, revokeKey: revokeRemote });
     if (selectedId.value === project.id) selectedId.value = null;
     await load(true);
-    ElMessage.success('项目已删除');
+    ElMessage.success(revokeRemote ? '项目已删除，远端 CI 授权已撤销' : '项目已删除，远端授权保留');
   } catch (error) {
     ElMessage.error((error as Error).message);
   }
@@ -163,9 +186,13 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="project-list">
-        <div class="project-item" :class="{ active: !selectedId }" @click="selectedId = null">
+        <div class="project-item" :class="{ active: !selectedId && dashboardView === 'projects' }" @click="openDashboard('projects')">
           <div class="project-item-top"><span class="project-name">项目总览</span></div>
           <div class="project-meta"><span>{{ projects.length }} 个已添加项目</span></div>
+        </div>
+        <div class="project-item" :class="{ active: !selectedId && dashboardView === 'ci' }" @click="openDashboard('ci')">
+          <div class="project-item-top"><span class="project-name">远程 CI</span></div>
+          <div class="project-meta"><span>NAS ↔ 腾讯云统一授权</span></div>
         </div>
         <div
           v-for="project in projects"
@@ -214,6 +241,8 @@ onBeforeUnmount(() => {
 
       <div class="workspace">
         <template v-if="!selected">
+          <RemoteCiPanel v-if="dashboardView === 'ci'" />
+          <template v-else>
           <div class="dashboard-head">
             <h2>项目总览</h2>
             <span class="muted">{{ projects.length }} 个项目</span>
@@ -239,10 +268,11 @@ onBeforeUnmount(() => {
           <div v-else class="workspace-empty">
             <el-empty description="还没有项目，点击「发现项目」或「添加项目」开始" :image-size="110" />
           </div>
+          </template>
         </template>
         <template v-else>
           <div class="toolbar" style="margin-top: 0; margin-bottom: 10px">
-            <el-button text :icon="Back" @click="selectedId = null">项目总览</el-button>
+            <el-button text :icon="Back" @click="openDashboard('projects')">项目总览</el-button>
           </div>
           <ProjectWorkspace
             :key="selected.id"
